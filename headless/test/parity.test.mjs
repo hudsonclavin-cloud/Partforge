@@ -2,8 +2,8 @@
 // (tests/harness/run.mjs) holds the app to: the seven flight templates pass their own
 // declarations, and the three dry-run fixtures earn exactly the failures they are kept for.
 // Same matching rule as the harness: `fails` is the exact set of failure prefixes, `contains`
-// are substrings that must appear somewhere in them. Slow (the engine is OpenSCAD's CGAL: the
-// fixed retainer alone is ~90 s), so tests/run.mjs does not run it; `npm test` here does.
+// are substrings that must appear somewhere in them. About 6 s now that the engine renders with
+// Manifold (under CGAL the fixed retainer alone took ~100 s), so tests/run.mjs runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -84,7 +84,13 @@ Parity is measured, not assumed [Certain]:
 | retainer-fixed — render + gate | 29.5 s + 58.8 s | 30.7 s + 59.5 s |
 | 7 flight templates | all pass | all pass (1.4–42 s each) |
 
-The engine is the cost, not the port. openscad-wasm 0.0.4 is OpenSCAD's CGAL build.
+The engine is the cost, not the port. openscad-wasm 0.0.4 is OpenSCAD 2025.07.18; its
+`renderToStl` passes no flags, so these numbers are its default CGAL kernel.
+
+**Update (Gen 38):** PartForge now renders with the same build's Manifold kernel. On the twenty
+reference parts the full check went from 274 s to 6.1 s (retainer-fixed from 104 s to 0.7 s),
+with the same geometry and verdicts. The CPU figures in this study are CGAL figures, and every
+CPU constraint below is looser by about that factor.
 
 ## 4. Designed for an agent
 
@@ -306,9 +312,9 @@ I. A second identical `check_part` returns `cached: true` in under 0.1 s.
 - **What would change this recommendation:**
   - A Workers spike that renders retainer-fixed inside 128 MB would make Workers the cheapest
     host, flipping §5.
-  - A manifold-based OpenSCAD wasm build would cut render time by an order of magnitude
-    [Speculative, from OpenSCAD's own manifold benchmarks, not measured here]. That would relax
-    every CPU constraint above.
+  - A manifold-based OpenSCAD wasm build would cut render time by an order of magnitude.
+    That turned out to need no new build, only a flag; Gen 38 measured 45× on the full check.
+    It relaxes every CPU constraint above.
 
 **Decisions:**
 1. Whether to host at all, or stay local (Claude Code/Desktop) for now.

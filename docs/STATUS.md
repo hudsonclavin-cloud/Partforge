@@ -18,11 +18,13 @@ one `Gen N:` line per iteration) is the history; this is the state.
 | The gauge check reaches the same verdict on every shipped gauge as the CGAL intersection it replaced, in 0.1 s per gauge instead of 8–27 s | harness before/after on all ten cases, every verdict and fail count identical | `tests/harness/probe.mjs` for the timing split |
 | Every template in `tests/templates/*.scad` is byte-identical to the copy `index.html` ships | drift test in the Node suite | `node tests/run.mjs` |
 | Headless checks are the app's checks: `headless/core.gen.mjs` is extracted unedited from `index.html` and must match what it would build today | `build.mjs --check` in the Node suite (drift guard) | `node tests/run.mjs` (after `npm install` in `headless/`) |
-| Headless verdicts equal the browser's on all ten reference cases (7 flight templates pass; endcap 4, retainer 1, retainer-fixed 0), at the same speed (retainer-fixed 30 + 60 s in Node, 29 + 59 s in Chromium) | `headless/test/parity.test.mjs` | `cd headless && npm run test:parity` (~4 min) |
+| Headless verdicts equal the browser's on all ten reference cases (7 flight templates pass; endcap 4, retainer 1, retainer-fixed 0), at the same speed (retainer-fixed about 0.7 s in Node, 0.33 + 0.60 s in Chromium; under CGAL 30 + 60 s and 29 + 59 s) | `headless/test/parity.test.mjs` | `node tests/run.mjs` (about 6 s of it) |
 | Every agent-facing call answers with one envelope; refusals are results with a reason and a way forward; a runaway render is killed and the next call works; the MCP server lists six read-only tools over stdio and Streamable HTTP, with the token and Host guards | `headless/test/api.test.mjs`, `http.test.mjs` (13 checks) | `node tests/run.mjs` |
 | A named motor the data does not hold is reported as missing, never answered with other hardware | 9 assertions in `tests/flight-db.test.mjs` | `node tests/run.mjs` |
 | The VM install works on a clean machine and the unit's sandbox does not break a render or its time limit | Ubuntu 24.04 container run of `deploy/install.sh`; the unit under real systemd | `deploy/README.md` → How this was tested |
-| The ten chat eval answers are what the tools return today | `headless/test/eval-truth.test.mjs` | `npm run test:parity` |
+| The ten chat eval answers are what the tools return today | `headless/test/eval-truth.test.mjs` | `node tests/run.mjs` |
+| The engine renders with OpenSCAD's Manifold kernel and falls back to CGAL only for what Manifold cannot render. On the twenty reference parts that is 45× faster (274 s to 6.1 s for the full gate), with every volume, size, measured dimension (101 compared), verdict and failure message unchanged | `tests/engine-backend.test.mjs` (the app and headless render through the same function; the fallback rules, against a scripted engine and the real one); the CGAL-vs-Manifold comparison is recorded under Gen 38 | `node tests/run.mjs` |
+| A joint whose parts only touch reads as a touch under either kernel: not a join in hobby grade, one monolith in flight grade; a gap is a gap | `solidsTouch`, 12 assertions in `tests/flight-cmm.test.mjs`; end to end in `headless/test/api.test.mjs` | `node tests/run.mjs` |
 | A flight share link opens as checked: a fresh browser switches to flight grade and measures on arrival; old links open as before | `tests/harness/share-link.mjs`, real Chromium | `tests/harness/README.md` |
 | A declared safety factor can name a document, revision and clause instead of a number the tool invented | `design_factors_nasa` rows quote the requirement sentence they were read from; 25 assertions | `node tests/run.mjs` |
 | A DXF the user drew becomes a solid, with every coordinate read rather than inferred, and refusals that name what is wrong and where | 55 assertions against 13 fixtures written by `ezdxf`, not by hand | `node tests/run.mjs` |
@@ -262,15 +264,55 @@ one `Gen N:` line per iteration) is the history; this is the state.
     - The tests are tripwires, not a proof of scope. A sentence can still say something it
       should not in words no list contains, so the page's prose stays a review item.
 
+- **Gen 38** — the engine renders with Manifold; the rendered study probe joins `node tests/run.mjs`.
+  - **The finding:** openscad-wasm 0.0.4 is OpenSCAD 2025.07.18, which carries both kernels.
+    Its `renderToStl` passes no flags, so PartForge always ran the default, CGAL, which the
+    engine's own `--help` calls "old/slow".
+  - **Measured on the twenty reference parts** (seven flight and ten hobby templates, three
+    dry-run fixtures), full gate, headless, no cache:
+    - **Total:** CGAL 274 s against Manifold 6.1 s, 45× overall. Per part the gain ranges from
+      1.1× (the nose cone, which is already one revolve) to 154× (retainer-fixed, 104 s to
+      0.7 s). The av-sled went from 43 s to 0.5 s and the bulkhead from 32 s to 0.9 s.
+    - **Unchanged:** volumes, sizes, all 101 flight measurements (to the four decimals reported),
+      verdicts and failure texts.
+    - **In Chromium**, through the app's own worker: the ten harness cases pass their
+      expectations. retainer-fixed renders in 0.33 s and gates in 0.60 s (29 + 59 s before), and
+      the browser's timings record `backend: "Manifold"`.
+  - **The one difference, and the fix:**
+    - Under Manifold the endcap fixture earned a fifth failure: "body() does not intersect
+      npt_boss()". The two parts meet at a plane. CGAL returned that face as a zero-thickness
+      sheet, which the flight joint rule accepts as one monolith; Manifold returns an empty
+      intersection.
+    - `solidsTouch` (CMM block) now asks the two parts' own meshes, from the same probe batch,
+      whether they touch. It steps points on each facet 0.02 mm outward and checks whether they
+      land inside the other part.
+    - A touch now reads as a touch under either kernel: not a join in hobby grade, one monolith
+      in flight grade. A gap is still a gap. The endcap is back to exactly four failures.
+  - **One function renders:**
+    - `renderManifoldFirst` in index.html. The browser worker is built from its source, the
+      main-thread fallback calls it, and `headless/render-worker.mjs` carries a verbatim copy.
+    - It retries with CGAL whenever Manifold produces nothing, except for an empty object or a
+      parser error, which fail both kernels alike.
+    - `tests/engine-backend.test.mjs` keeps the copies identical, forbids `renderToStl`, and
+      checks the fallback against a scripted engine and the real one.
+  - **Tests:**
+    - Parity and the eval answers (about 6 s) and the rendered Engine Design Study probe
+      (about 5 s, now parallel) run in `node tests/run.mjs`. The whole suite takes about 13 s.
+    - Planted regressions are each caught: a drifted copy, a `renderToStl` call, CGAL first, an
+      empty object retried, an inward step, a joint that ignores touching. The step regression
+      needed two more cases (contact along x and y), and they were added.
+  - **Not done:** the model's own time is untouched. On the recorded live runs it is most of a
+    simple part's wall-clock (61 of 70 s for the hobby plate), so the kernel change shortens
+    complex flight parts far more than simple ones.
+
 ## Open, with numbers
 
 1. **The SPEC part batch re-renders the part.** For containment and joint checks the SPEC
-   part modules are compiled again — the whole part, once more through CGAL: 24 s on the
-   retainer fixture, 8.5 s on the bulkhead's five probes. The app hides it behind the viewer
-   render (`prefetchSpecProbes`); the harness pays it serially, so harness gate numbers are the
-   pessimistic ones (total 121.7 s across ten cases after Gen 26). Concurrency was measured and
-   lost (grid 8.5 s, concurrent 9.7 s, serial 11.1 s on 4 cores). Removing the duplicate needs a
-   way to reuse the viewer's mesh for a single-part file, which is a design change.
+   part modules are compiled again. Under CGAL that was the whole part once more: 24 s on the
+   retainer fixture, 8.5 s on the bulkhead's five probes (total 121.7 s across ten cases after
+   Gen 26). Since Gen 38 the engine renders with Manifold and the whole gate on those parts takes
+   0.4–0.9 s, so the duplicate costs well under a second. It is still there; removing it (reusing
+   the viewer's mesh for a single-part file) is no longer worth the design change.
 2. **Parker ORD 5700 was never read in this repository.** Every Parker statement in the seal
    data reached it through transcriptions (KasperCalc, manuals.plus) or search summaries; the
    Figure 3-2 point values (extrusion limit vs clearance vs durometer) are `[recall]`. A session
@@ -307,11 +349,11 @@ persistence paths survive a reload beyond the "Welcome back" slot.
 
 ## How to pick this up
 
-    node tests/run.mjs                      # 733 assertions + 20 node:test checks + 27 headless checks; must be green before any commit
+    node tests/run.mjs                      # 746 assertions + 23 node:test + 49 headless checks + the rendered study page; ~13 s; must be green before any commit
     cd headless && npm install              # once; then `node build.mjs` after any index.html change the drift guard flags
-    cd headless && npm run test:parity      # headless vs browser verdicts + eval answers (~4 min)
+    cd headless && npm run test:parity      # headless vs browser verdicts + eval answers on their own (~6 s; also in run.mjs)
     node tools/db/embed.mjs                 # after editing data/tables/*.json
     cd tests/harness && npm i playwright && node server.mjs 8765 &   # then the probes above
-    cd tests/harness && node engine-study.mjs                          # the study page as rendered (starts its own server)
+    cd tests/harness && node engine-study.mjs                          # the study page as rendered (~5 s; also in run.mjs when Playwright is installed)
 
 Every commit is pushed to both the working branch and `main`; GitHub Pages serves `main`.

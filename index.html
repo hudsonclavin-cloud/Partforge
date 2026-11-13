@@ -2477,7 +2477,38 @@ main();
 );
 
 /* ---------------- engine worker ---------------- */
+/* Render with OpenSCAD's Manifold kernel first and CGAL second. openscad-wasm's renderToStl
+   passes no flags, so PartForge always ran OpenSCAD's default kernel, CGAL, which the engine's
+   own --help calls "old/slow". On the twenty reference parts (seven flight and ten hobby
+   templates, three dry-run fixtures) the whole gate ran 45x faster under Manifold, with the same
+   volumes, sizes and measured dimensions. CGAL stays as the fallback for a file Manifold will not
+   take; an empty object and a parser error fail both kernels alike, so they are not retried.
+   Every attempt gets a FRESH instance: the engine exits its runtime after one run.
+   The render worker below is built from this function's own source, and
+   headless/render-worker.mjs carries the same function; tests/engine-backend.test.mjs keeps the
+   copies identical. t, if given, gets the instantiation and render times and the backend used. */
+async function renderManifoldFirst(m, code, logs, t){
+  t = t || {};
+  t.instMs = 0; t.renderMs = 0;
+  const run = async (backend) => {
+    const a = performance.now();
+    const os = (await m.createOpenSCAD({ printErr: x => logs.push(x), print: x => logs.push(x) })).getInstance();
+    const b = performance.now();
+    os.FS.writeFile('/input.scad', code);
+    try { os.callMain(['/input.scad', '--backend=' + backend, '-o', '/output.stl']); }
+    catch(e){ logs.push('ERROR: the engine stopped under ' + backend + ': ' + (e && e.message || e)); }   // a crash is a failure to retry, not the end
+    let out = '';
+    try { out = os.FS.readFile('/output.stl', { encoding: 'utf8' }); } catch(e){ /* no output: the log says why */ }
+    t.instMs += Math.round(b - a); t.renderMs += Math.round(performance.now() - b); t.backend = backend;
+    return out;
+  };
+  const stl = await run('Manifold');
+  if(stl || logs.some(l => /top level object is empty|Parser error/i.test(l))) return stl;
+  logs.push('PartForge: the Manifold backend produced nothing; rendering again with CGAL');
+  return run('CGAL');
+}
 const workerSrc = `
+${renderManifoldFirst}
 let modPromise = null;
 function getModule(){
   if(!modPromise){
@@ -2510,19 +2541,16 @@ self.onmessage = async (e) => {
   try {
     self.postMessage({ id, status: 'loading-engine' });
     const m = await getModule();
-    const t0 = performance.now();
     // NOTE: the instance canNOT be reused between jobs. Instantiating costs ~200 ms
     // against ~95 ms for the geometry, so caching it looked like the obvious win — but
-    // openscad-wasm exits its Emscripten runtime after a run, and a second renderToStl
-    // on the same instance aborts with a bare exit status. Measured, not assumed.
+    // openscad-wasm exits its Emscripten runtime after a run, and a second run on the
+    // same instance aborts with a bare exit status. Measured, not assumed.
     // Concurrency was the next guess and also lost: see the pool below. What actually
     // removed the cost was compiling many probes at once instead of many times.
-    const inst = await m.createOpenSCAD({ printErr: t => logs.push(t), print: t => logs.push(t) });
-    const t1 = performance.now();
     self.postMessage({ id, status: 'rendering' });
-    const stl = await inst.renderToStl(code);
-    const t2 = performance.now();
-    self.postMessage({ id, timing: { instMs: Math.round(t1-t0), renderMs: Math.round(t2-t1) } });
+    const t = {};
+    const stl = await renderManifoldFirst(m, code, logs, t);
+    self.postMessage({ id, timing: { instMs: t.instMs, renderMs: t.renderMs, backend: t.backend } });
     if(!stl || stl.length < 100 || stl.indexOf('facet') === -1){
       const errLines = logs.filter(l=>/ERROR|WARNING/i.test(l));
       self.postMessage({ id, error: 'Render produced no geometry.\\n' + (errLines.length?errLines:logs).slice(-15).join('\\n') });
@@ -2564,9 +2592,8 @@ async function mainThreadRender(code, onStatus){
   onStatus && onStatus('loading-engine');
   const m = await import(ENGINE_URL);
   const logs = [];
-  const inst = await m.createOpenSCAD({ printErr: t => logs.push(t), print: t => logs.push(t) });
   onStatus && onStatus('rendering');
-  const stl = await inst.renderToStl(code);
+  const stl = await renderManifoldFirst(m, code, logs);
   lastLog = logs.slice(-60).join('\n');
   if(!stl || stl.length < 100 || stl.indexOf('facet') === -1)
     throw new Error('Render produced no geometry.\n' + logs.filter(l=>/ERROR|WARNING/i.test(l)).slice(-15).join('\n'));
@@ -3261,10 +3288,12 @@ async function specCheckInner(code, g, onStatus){
   if(jobs.length && !useWhole) onStatus && onStatus(`${jobs.length} part and joint probe${jobs.length>1?'s':''}`);
   const probed = jobs.length ? (useWhole ? jobs.map(() => currentMesh) : await batchProbe(code, jobs.map(x => x.expr))) : [];
 
+  // each part's own mesh, from the same batch: an empty joint asks them whether the parts touch
+  const partMesh = new Map(jobs.map((x, i) => x.kind === 'part' && probed[i] ? [x.p.name, probed[i]] : null).filter(Boolean));
   for(let i = 0; i < jobs.length; i++){
     const job = jobs[i], row = job.row, m = probed[i];
     if(!m){ row.note = 'probe error'; continue; }
-    if(job.kind !== 'part'){ applyJoint(job.j, row, m); continue; }
+    if(job.kind !== 'part'){ applyJoint(job.j, row, m, partMesh); continue; }
     const p = job.p;
     if(!m.tris){
       row.note = 'renders nothing';
@@ -3289,17 +3318,22 @@ async function specCheckInner(code, g, onStatus){
     }
     row.ok = true;
   }
-  function applyJoint(j, row, m){
+  function applyJoint(j, row, m, partMesh){
     // A non-empty intersection is NOT proof of a joint. Two solids whose faces are
     // coincident — the most common LLM placement, since it computes
     // translate = torso_w/2 + arm_r — intersect in a zero-thickness sheet, and the
     // engine returns that as real triangles. Measuring the shared volume's thinnest
     // extent is what separates "joined" from "touching", which is the check this whole
     // architecture was built around and the one the prompt promises is enforced.
+    // Nor is an EMPTY intersection proof of a gap: the Manifold kernel returns nothing at
+    // all for faces that only touch, where CGAL returned the sheet. The parts' own meshes
+    // settle it (solidsTouch), so a touch reads as a touch under either kernel.
+    const A = partMesh && partMesh.get(j.a), B = partMesh && partMesh.get(j.b);
+    const touching = !m.tris && !!(A && A.tris && B && B.tris) && solidsTouch(A, B);
     const shared = m.tris ? meshBBox(m) : [0,0,0];
     const thinnest = Math.min(...shared);
     row.overlap = Math.round(thinnest * 100) / 100;
-    if(!m.tris){
+    if(!m.tris && !touching){
       row.note = 'no overlap';
       g.fails.push(`${j.a}() does not intersect ${j.b}() — their intersection is empty, so they are not joined. Your SPEC promised ${j.overlap_mm || 1.5} mm of overlap. Move ${j.a} into ${j.b} so the two solids share volume.`);
       return;
@@ -4147,6 +4181,42 @@ function measureRevolve(index, spec) {
   return { present, ok, max_dev_mm: maxDev, max_dev_at_x: maxAt, rms_dev_mm: cnt ? Math.sqrt(sq / cnt) : null,
            mean_dev_mm: cnt ? signed / cnt : null,
            stations: rows, allowed_mm: tol + tess, note };
+}
+
+// Do two solids that share no volume touch, face to face?  OpenSCAD's Manifold kernel returns
+// an EMPTY intersection for two parts that meet at a plane (a flange and the boss turned on
+// it), where CGAL returned the shared face as a zero-thickness sheet, and the joint check
+// tells a machined step from a gap by that sheet.  So the meshes answer instead: points on
+// each facet of one solid (its centroid and three toward its corners), stepped eps outward
+// along the facet normal, that land inside the other.  A facet lying on the other solid's
+// surface does; a part standing off by more than eps, or meeting the other only along an
+// edge, does not.  Both ways round, because a small face on a big one is found from the
+// small side: the big face's facets can be wider than the contact.
+function solidsTouch(P, Q, eps) {
+  eps = eps || 0.02;
+  const bP = cmmIndex(P).bbox, bQ = cmmIndex(Q).bbox;
+  for (let k = 0; k < 3; k++) if (bP.min[k] > bQ.max[k] + eps || bP.max[k] < bQ.min[k] - eps) return false;
+  const W = [[1/3, 1/3, 1/3], [2/3, 1/6, 1/6], [1/6, 2/3, 1/6], [1/6, 1/6, 2/3]];
+  const from = (A, B, b) => {
+    const p = A.pos, n = A.tris != null ? A.tris : (p.length / 9) | 0;
+    for (let t = 0; t < n; t++) {
+      const o = t * 9;
+      const ux = p[o+3]-p[o], uy = p[o+4]-p[o+1], uz = p[o+5]-p[o+2], vx = p[o+6]-p[o], vy = p[o+7]-p[o+1], vz = p[o+8]-p[o+2];
+      let nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;      // outward, from the winding
+      const l = Math.hypot(nx, ny, nz);
+      if (l < 1e-12) continue;
+      nx /= l; ny /= l; nz /= l;
+      for (const w of W) {
+        const q = [w[0]*p[o] + w[1]*p[o+3] + w[2]*p[o+6] + nx*eps,
+                   w[0]*p[o+1] + w[1]*p[o+4] + w[2]*p[o+7] + ny*eps,
+                   w[0]*p[o+2] + w[1]*p[o+5] + w[2]*p[o+8] + nz*eps];
+        if (q[0] < b.min[0] || q[0] > b.max[0] || q[1] < b.min[1] || q[1] > b.max[1] || q[2] < b.min[2] || q[2] > b.max[2]) continue;
+        if (pointInside(B, q)) return true;
+      }
+    }
+    return false;
+  };
+  return from(P, Q, bQ) || from(Q, P, bP);
 }
 
 /* CMM-END */

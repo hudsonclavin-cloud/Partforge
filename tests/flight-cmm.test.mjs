@@ -4,7 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { buildMeshIndex, rayHits, pointInside, meshOverlap, measureBore, measureHoles, measureExtent, measureOD,
+import { buildMeshIndex, rayHits, pointInside, meshOverlap, solidsTouch, measureBore, measureHoles, measureExtent, measureOD,
          revolveProfile, measureRevolve } from './.build/flight-cmm.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -327,6 +327,31 @@ function cylinderMesh(r, h, N) {
   const ms = performance.now() - t0;
   check('all of that took well under a second', ms < 1000, true);
   console.log(`   [meshOverlap ×13: ${ms.toFixed(1)} ms]`);
+
+  // -------------------------------------------------------------------------
+  // solidsTouch — a joint whose intersection the Manifold kernel returns empty
+  // (inside this block, which owns the mesh builders)
+  // -------------------------------------------------------------------------
+  console.log('== solidsTouch: two solids that share no volume — touching, or apart? ==');
+  {
+  const t0 = performance.now();
+  const A = boxMesh(0, 0, 5, 10, 10, 10);                                            // z 0..10
+  check('face to face is a touch', solidsTouch(A, boxMesh(0, 0, 15, 10, 10, 10)), true);
+  check('side by side along x is a touch', solidsTouch(A, boxMesh(10, 0, 5, 10, 10, 10)), true);
+  check('side by side along y is a touch', solidsTouch(A, boxMesh(0, -10, 5, 10, 10, 10)), true);
+  check('0.05 mm apart is not', solidsTouch(A, boxMesh(0, 0, 15.05, 10, 10, 10)), false);
+  check('0.01 mm apart is inside the 0.02 mm tolerance, so it is', solidsTouch(A, boxMesh(0, 0, 15.01, 10, 10, 10)), true);
+  check('faces that overlap only in part, offset sideways, touch', solidsTouch(A, boxMesh(7, 6, 15, 10, 10, 10)), true);
+  check('a small boss on a big plate touches', solidsTouch(boxMesh(0, 0, 2, 200, 200, 4), boxMesh(30, -20, 5.5, 6, 6, 3)), true);
+  check('and the same, the other way round', solidsTouch(boxMesh(30, -20, 5.5, 6, 6, 3), boxMesh(0, 0, 2, 200, 200, 4)), true);
+  check('meeting only along an edge is not a touch', solidsTouch(A, boxMesh(10, 10, 5, 10, 10, 10)), false);
+  check('far apart is not', solidsTouch(A, boxMesh(100, 0, 5, 10, 10, 10)), false);
+  check('a faceted cylinder standing on a plate touches', solidsTouch(cylinderMesh(5, 8, 48), boxMesh(0, 0, -1, 30, 30, 2)), true);
+  check('a cylinder held 0.1 mm above the plate does not', solidsTouch(cylinderMesh(5, 8, 48), boxMesh(0, 0, -1.1, 30, 30, 2)), false);
+  const ms = performance.now() - t0;
+  check('all of that took well under a second', ms < 1000, true);
+  console.log(`   [solidsTouch ×12: ${ms.toFixed(1)} ms]`);
+  }
 }
 
 console.log(`\n${passes} passed, ${fails} failed`);

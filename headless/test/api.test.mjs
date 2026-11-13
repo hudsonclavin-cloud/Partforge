@@ -55,6 +55,33 @@ test('a syntax error is a verdict on the code, with the engine\'s own words', as
   assert.match(env.value.error, /ERROR|error|no geometry/);
 });
 
+// The Manifold kernel returns an EMPTY intersection for parts that only touch, where CGAL returned a
+// zero-thickness sheet; the joint check asks the part meshes instead (solidsTouch), so the verdicts
+// the README promises hold under the kernel that now renders: touching is not a join in hobby grade,
+// is one monolith in flight grade, and a gap is a gap in both.
+test('a joint reads touching, apart and overlapping the same under the Manifold kernel', async () => {
+  const part = z => `// KIND: mechanical
+// SPEC-BEGIN
+// {"name":"Plate with boss","size_mm":[40,40,10],"parts":[{"name":"plate","role":"base","size_mm":[40,40,4]},{"name":"boss","role":"boss","size_mm":[10,10,6]}],"joints":[{"a":"plate","b":"boss","overlap_mm":2}]}
+// SPEC-END
+module plate(){ translate([-20,-20,0]) cube([40,40,4]); }
+module boss(){ translate([0,0,${z}]) cylinder(d=10, h=6, $fn=48); }
+module main(){ union(){ plate(); boss(); } }
+main();
+`;
+  const joint = async (z, grade) => (await pf.check(part(z), { grade, cache: false })).value.spec.joints[0];
+  let j = await joint(4, 'hobby');
+  assert.deepEqual([j.ok, j.note], [false, 'touching only (0 mm)'], 'touching faces are not a join in hobby grade');
+  j = await joint(4, 'flight');
+  assert.deepEqual([j.ok, j.note], [true, 'touching (0 mm) — one monolith'], 'a machined step is one monolith in flight grade');
+  for(const grade of ['hobby', 'flight']){
+    j = await joint(4.5, grade);
+    assert.deepEqual([j.ok, j.note], [false, 'no overlap'], `a 0.5 mm gap is not a joint (${grade})`);
+  }
+  j = await joint(2, 'hobby');
+  assert.equal(j.ok, true, 'a real 2 mm overlap is a joint');
+});
+
 test('a render past its limit is stopped and refused, and the next call still works', async () => {
   const env = await pf.check(coupler.replace('// PART:', '// timeout probe\n// PART:'), { timeoutMs: 50, cache: false });
   shape(env);

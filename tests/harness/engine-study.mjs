@@ -10,7 +10,9 @@
 //   - the app links to the page in a new tab, from the header on wide screens and from Help everywhere.
 // Starts the repo's own server.mjs on a free port; needs no vendored engine.
 //   node engine-study.mjs        (after the setup in README.md: npm install playwright)
+// tests/run.mjs runs it when Playwright and a Chromium are available. Exit 0 pass, 1 fail, 3 no browser.
 import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { strayNumbers, proseViolations } from '../engine-study-scope.mjs';
@@ -23,8 +25,11 @@ const port = await new Promise((resolve, reject) => {
   srv.once('exit', code => reject(new Error(`server.mjs exited ${code}`)));
 });
 const BASE = `http://127.0.0.1:${port}/`;
-const CHROME = process.env.PW_CHROME || '/opt/pw-browsers/chromium';
-const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+// The browser: PW_CHROME if set, else the preinstalled one other probes use, else Playwright's own.
+const CHROME = process.env.PW_CHROME || (existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined);
+let browser;
+try { browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] }); }
+catch(e){ srv.kill(); console.log(`NO BROWSER: ${String(e.message).split('\n')[0]}\n  set PW_CHROME, or run \`npx playwright install chromium\` in tests/harness`); process.exit(3); }
 const problems = [];
 const fail = (where, what) => problems.push(`${where}: ${what}`);
 
@@ -36,7 +41,8 @@ const VIEWS = [
   { name: 'desktop 1280', width: 1280, height: 900, touch: false },
 ];
 
-for(const v of VIEWS){
+// One function per width; all five run at once, each in its own browser context.
+async function checkView(v){
   const ctx = await browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.touch, hasTouch: v.touch });
   const page = await ctx.newPage();
   const errors = [];
@@ -129,7 +135,7 @@ for(const v of VIEWS){
     for(const id of await page.$$eval('nav.toc a', as => as.map(a => a.getAttribute('href').slice(1)))){
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.tap(`nav.toc a[href="#${id}"]`);
-      await page.waitForTimeout(250);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));   // the jump has been painted
       const r = await page.evaluate(id => {
         const head = document.querySelector('header').getBoundingClientRect().bottom, top = document.getElementById(id).getBoundingClientRect().top;
         return { gap: top - head, bottom: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2 };
@@ -177,6 +183,7 @@ for(const v of VIEWS){
   console.log(`${at}: checked`);
   await ctx.close();
 }
+await Promise.all(VIEWS.map(v => checkView(v).catch(e => fail(v.name, `the probe itself failed: ${e.message.split('\n')[0]}`))));
 
 await browser.close(); srv.kill();
 console.log(problems.length ? 'FAIL\n  ' + problems.join('\n  ') : 'PASS');

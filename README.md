@@ -503,8 +503,9 @@ module, placed in its final position, and `main()` unions them.
 
 The program then checks the geometry against that declaration. It renders every part
 alone (size against the spec), every joint as an `intersection()` (empty means not
-joined — and measures how thick that shared volume is, because two parts whose faces
-merely touch intersect in a zero-thickness sheet, not a join), every proportion rule
+joined, and a non-empty one is measured for how thick the shared volume is, because two
+parts whose faces merely touch share a surface, not a volume; an empty one is checked
+against the two parts' own meshes, so faces that only touch read as a touch), every proportion rule
 from the measured parts, every layout relation from their bounding boxes, whether the printed object actually contains the parts it
 declared (main() can otherwise omit or relocate one and every isolated check still
 passes), and every declared shape profile by slicing the part — a wedge declared and a plate built is
@@ -538,6 +539,26 @@ neither needs the other's result, and the engine is loaded while the page sits i
 rather than when you press Generate. Median of five, on a fresh page against a mirror
 that serves the engine with a CDN's latency and caching: a six-part generation went from
 6.1 s to 2.5 s, three parts from 4.0 s to 1.5 s, one part from 2.9 s to 0.9 s.
+
+Then the geometry kernel. openscad-wasm's `renderToStl` passes no flags, so every render ran
+OpenSCAD's default kernel, CGAL, which the engine's own `--help` calls "old/slow". The same
+build (OpenSCAD 2025.07.18) also carries the Manifold kernel, and PartForge now renders with it,
+keeping CGAL as a fallback for any file Manifold will not take.
+
+Measured on the twenty reference parts (seven flight templates, ten hobby templates and three
+dry-run fixtures), with the full gate:
+- **Time:** 274 s under CGAL against 6.1 s under Manifold, 45× overall. The fixed retainer
+  went from 104 s to 0.7 s, the printed sled from 43 s to 0.5 s, and the bulkhead from 32 s to
+  0.9 s.
+- **What did not change:** every volume, size, measured dimension, verdict and failure message
+  is the same under both kernels.
+
+In the browser the fixed retainer renders in 0.33 s and gates in 0.60 s; it took 29 s and 59 s.
+
+One check needed changing. Two parts that only touch, such as a flange and the boss turned on
+it, come back from Manifold as an empty intersection, where CGAL returned the shared face as a
+zero-thickness sheet. So an empty intersection is now checked against the two parts' own
+meshes (`solidsTouch`), and a touch reads as a touch under either kernel.
 
 **🧩 Parts** colours each declared part exactly as the checker saw it; the chips in
 the report's Spec check row use the same colours.
@@ -673,7 +694,7 @@ mill certificate; the process capabilities are vendor design-guide numbers. The 
 `tests/` extract the engineering, measurement and declaration modules straight out of
 `index.html` and check them against analytic solids, the 1976 Standard Atmosphere, a published
 flutter worked example, meshes the real engine produced, and the tier and provenance rules
-(`node tests/run.mjs`, 733 assertions plus 20 `node:test` checks on the local proxy, the Cloudflare Worker, the provider error text and the Engine Design Study page; no dependencies — plus 27 checks on the headless package once `headless/` is npm-installed). Two files a real generation produced
+(`node tests/run.mjs`, 746 assertions plus 23 `node:test` checks on the local proxy, the Cloudflare Worker, the provider error text, the render path and the Engine Design Study page; no dependencies — plus 49 checks on the headless package once `headless/` is npm-installed, among them parity with the browser on the ten reference parts, and the Engine Design Study page rendered in Chromium when Playwright is installed). Two files a real generation produced
 during the first dry run live in `tests/dryrun/` with the failures each must earn — the checks
 are tested against what a model actually writes, not only against templates written to pass.
 
@@ -842,7 +863,7 @@ reviewed too. Their vocabulary is in one place, `tests/engine-study-scope.mjs`.
 - **Links:** both links from the app open it in a new tab.
 
 `tests/harness/engine-study.mjs` renders the page at 320, 375, 768, 1024 and 1280 px and
-checks what only a browser shows:
+checks what only a browser shows. `node tests/run.mjs` runs it when Playwright is installed:
 
 - the scope notice is on the first screen;
 - the text a reader can reach, with every detail opened, every box selected and every toggle
@@ -875,7 +896,7 @@ case-sensitive: /Partforge/.
 
 ## Stack
 
-openscad-wasm 0.0.4 · three.js 0.160 · Anthropic Messages API (browser-direct,
+openscad-wasm 0.0.4 (OpenSCAD 2025.07.18, Manifold kernel, CGAL as fallback) · three.js 0.160 · Anthropic Messages API (browser-direct,
 bring-your-own-key; default model Claude Sonnet 5, Opus 5 selectable in Settings) ·
 GitHub Pages. Tests: `node tests/run.mjs` (no dependencies); headless harness in
 `tests/harness/` (Playwright + the vendored engine).

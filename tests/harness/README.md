@@ -134,7 +134,8 @@ The gauge check now compiles the gauge alone and measures the overlap on the mes
 batch — the part modules rendered once more for the containment and joint checks — which
 the app starts beside the viewer render (`prefetchSpecProbes`) so it is not paid serially;
 the harness pays it serially, so its gate numbers are the pessimistic ones. Measured on the
-bulkhead's five SPEC probes: one union grid 8.5 s, five concurrent pool renders 9.7 s, serial
+bulkhead's five SPEC probes (under CGAL; Gen 38 moved rendering to the Manifold kernel, where the
+whole gate on these parts takes under a second): one union grid 8.5 s, five concurrent pool renders 9.7 s, serial
 11.1 s — the grid stays.
 
 ## An imported DXF renders at the size its file declared
@@ -152,6 +153,10 @@ a development-time dependency only): `python3 tools/db/make-dxf-fixtures.py`.
 ## The Engine Design Study page, as a browser shows it
 
     node engine-study.mjs                            # starts the repo's server.mjs itself; no vendored engine needed
+
+`node tests/run.mjs` runs it whenever Playwright can be found (here, on `NODE_PATH` or installed
+globally) and skips it, saying how to enable it, when not. It takes about 5 s, with the five widths
+checked in parallel. A browser that cannot be launched exits 3 and is reported as skipped, not failed.
 
 `tests/engine-study.test.mjs` checks the page's source. This renders it at 320, 375, 768, 1024 and
 1280 px and checks what only rendering shows:

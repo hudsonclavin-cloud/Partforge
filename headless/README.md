@@ -24,9 +24,11 @@ the app's own code, not a port of it.
   app with an unrebuilt core fails the suite.
 - `npm run test:parity` checks the verdicts against the browser: the 7 flight templates pass, and
   the dry-run fixtures fail exactly as the browser harness says (endcap 4, retainer 1,
-  retainer-fixed 0). About 4 minutes. On the fixed retainer, headless and browser take the same
-  time: 30 s render + 60 s gate in Node against 29 + 59 s in Chromium. The engine is the cost,
-  not the port.
+  retainer-fixed 0). About 6 s, and `node tests/run.mjs` runs it. The engine renders with
+  OpenSCAD's Manifold kernel, CGAL as a fallback (see `renderManifoldFirst` in
+  `render-worker.mjs`, a verbatim copy of the app's). Under CGAL this took about 4 minutes, and
+  the fixed retainer alone took 30 s of render plus 60 s of gate in Node, against 29 + 59 s in
+  Chromium: the engine is the cost, not the port.
 
 ## CLI
 
@@ -101,7 +103,8 @@ Sizes, measured on the coupler template:
   unless you pass `--view`.
 
 Results are cached on disk by source, options and core hash, so a re-check of unchanged source
-takes about 0.08 s instead of up to 90 s. A new core never reuses an old verdict.
+takes about 0.08 s, where a fresh check of the heaviest reference part now takes about 0.7 s (it
+was 100 s under CGAL). A new core never reuses an old verdict.
 - `PARTFORGE_CACHE=0` turns the cache off.
 - `PARTFORGE_CACHE=/dir` moves it.
 

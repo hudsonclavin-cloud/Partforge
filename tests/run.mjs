@@ -20,7 +20,7 @@ fs.mkdirSync(build, { recursive: true });
 fs.writeFileSync(path.join(build, 'flight-eng.js'), block('ENG',
   'export { massProperties, jacobiEigen3, isa, hoopStress, flutterVelocity, threadCheck, boltShear, parseThreadSize, tensileStressArea_mm2, fnFor, chordalDeviation, openscadFragments, FLIGHT_MATERIALS, FLIGHT_PROCESSES, ISA_LAYERS, ISA_BASE_P, METRIC_COARSE_PITCH, UN_MAJOR_IN, ENGAGEMENT_RULE };'));
 fs.writeFileSync(path.join(build, 'flight-cmm.js'), block('CMM',
-  'export { buildMeshIndex, rayHits, pointInside, meshOverlap, measureBore, measureHoles, measureExtent, measureOD, revolveProfile, measureRevolve };'));
+  'export { buildMeshIndex, rayHits, pointInside, meshOverlap, solidsTouch, measureBore, measureHoles, measureExtent, measureOD, revolveProfile, measureRevolve };'));
 // The doctrine is a template literal inside flightSystemPrompt(), not a marked block: the tests
 // read it as text so they can check the prompt does not restate a number the tables carry.
 {
@@ -52,15 +52,39 @@ for(const t of ['flight-eng.test.mjs', 'flight-cmm.test.mjs', 'flight-decl.test.
   if(r.status !== 0) failed++;
 }
 // The headless package (the CLI and the MCP server run the app's checks through it) carries its
-// own dependencies — the engine and a parser — so it runs only once they are installed. Its fast
-// suite includes the drift guard: core.gen.mjs must be exactly what index.html builds today.
+// own dependencies — the engine and a parser — so it runs only once they are installed. Its suite
+// includes the drift guard (core.gen.mjs must be exactly what index.html builds today), and, since
+// the engine renders with Manifold, the parity check (headless verdicts equal the browser's on all
+// ten reference parts) and the eval answers: about 6 s together, where CGAL took about 4 minutes.
 {
   const hl = path.join(here, '..', 'headless');
   if(fs.existsSync(path.join(hl, 'node_modules', 'openscad-wasm'))){
-    console.log('\n===== headless: api, http, llm tests (drift guard, envelope, refusals, MCP over HTTP, provider check) =====');
-    const r = spawnSync(process.execPath, ['--test', '--test-reporter=spec', path.join(hl, 'test', 'api.test.mjs'), path.join(hl, 'test', 'http.test.mjs'), path.join(hl, 'test', 'llm.test.mjs')], { stdio: 'inherit', cwd: hl });
+    console.log('\n===== headless: drift guard, envelope, refusals, joints, MCP over HTTP, provider check, parity with the browser, eval answers =====');
+    const r = spawnSync(process.execPath, ['--test', '--test-reporter=spec', ...['api', 'http', 'llm', 'parity', 'eval-truth'].map(t => path.join(hl, 'test', t + '.test.mjs'))], { stdio: 'inherit', cwd: hl });
     if(r.status !== 0) failed++;
   } else console.log('\n===== headless: SKIPPED — run `npm install` in headless/ to test it (and to check core.gen.mjs has not drifted from index.html) =====');
+}
+// The Engine Design Study page as a browser renders it (tests/harness/engine-study.mjs, about 5 s):
+// what the source checks above cannot see — a number a script inserts, a hiding rule that names no
+// element, a dashed line with no class, a tap target, an anchor under the sticky header. It needs
+// Playwright, found in tests/harness/node_modules, on NODE_PATH, or installed globally, and a
+// Chromium; without either it is skipped with the way to enable it, as the headless package is.
+{
+  const harness = path.join(here, 'harness');
+  const inPaths = dirs => dirs.find(d => d && fs.existsSync(path.join(d, 'playwright', 'package.json')));
+  const local = [path.join(harness, 'node_modules'), ...String(process.env.NODE_PATH || '').split(path.delimiter)];
+  let found = inPaths(local);
+  if(!found){
+    const g = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32' });
+    if(g.status === 0) found = inPaths([g.stdout.trim()]);
+  }
+  if(found){
+    console.log('\n===== rendered: the Engine Design Study page in Chromium at 320–1280 px =====');
+    const r = spawnSync(process.execPath, [path.join(harness, 'engine-study.mjs')], { stdio: 'inherit', cwd: harness,
+      env: { ...process.env, NODE_PATH: [found, process.env.NODE_PATH].filter(Boolean).join(path.delimiter) } });
+    if(r.status === 3) console.log('===== rendered: SKIPPED — no Chromium could be launched (see above) =====');
+    else if(r.status !== 0) failed++;
+  } else console.log('\n===== rendered: SKIPPED — `npm install playwright` in tests/harness/ (or globally) to check the Engine Design Study page as a browser shows it =====');
 }
 console.log(failed ? `\n${failed} suite(s) FAILED` : '\nall suites passed');
 process.exit(failed ? 1 : 0);
