@@ -354,6 +354,13 @@
     <option value="ask">Ask clarifying questions first (recommended)</option>
     <option value="never">Just build — never ask</option>
   </select>
+  <label for="setEffort">Thinking effort <span style="font-weight:normal;color:var(--dim)">(Claude · lower answers sooner, but a part that fails the checks costs a retry)</span></label>
+  <select id="setEffort">
+    <option value="">Model default</option>
+    <option value="high">High</option>
+    <option value="medium">Medium — faster</option>
+    <option value="low">Low — fastest</option>
+  </select>
   <div class="check"><input type="checkbox" id="setSearch" checked><span>Let the designer search the web for real dimensions &amp; standards (≈1¢/search)</span></div>
   <div class="check"><input type="checkbox" id="setJudge"><span>After each generation, show the model its own render and ask whether it reads as what you asked for (one extra vision call per generation). Advisory only — it never rejects or retries a part.</span></div>
   <div class="check"><input type="checkbox" id="setGate" checked><span>Check the finished geometry and retry if it fails (catches floating pieces and slabs; retries up to 2 + one per declared part, capped at 6, and stops as soon as the checks pass — a clean first try still costs one call, a many-part figure can cost seven. Each retry carries the previous attempt; web search is off during retries)</span></div>
@@ -1098,13 +1105,15 @@ function materialCompat(){
    Direct OpenAI is deliberately opt-in because it stores the user's Platform key
    in browser local storage. The proxy routes avoid that exposure and also cover
    browsers or managed networks whose CORS policy blocks the direct request. */
-/* Web search tool variant by model. The 20260209 variant (dynamic filtering) is
-   for Opus 5 / 4.8 / 4.7 / 4.6 and Sonnet 5 / 4.6; older models keep the basic one. */
+/* Web search tool variant by model. The 20260209 variant (dynamic filtering) is for "Claude 4.6
+   and later models": Opus 5.5 / 5 / 4.8 / 4.7 / 4.6, Sonnet 5.5 / 5 / 4.6, Haiku 5.5 and Fable.
+   Older models keep the basic one. Dynamic filtering matters for speed too: results are filtered
+   before they reach the context, so fewer input tokens are read. */
 function searchToolFor(model){
-  return /^claude-(opus-(5|4-[678])|sonnet-(5|4-6))(?:$|-)/.test(model || '') ? 'web_search_20260209' : 'web_search_20250305';
+  return /^claude-(opus-(5|4-[678])|sonnet-(5|4-6)|haiku-5|fable)(?:$|-)/.test(model || '') ? 'web_search_20260209' : 'web_search_20250305';
 }
 /* output_config.effort exists on the 4.6+ family; older models reject it with a 400. */
-function supportsEffort(model){ return /^claude-(opus-(5|4-[678])|sonnet-(5|4-6)|fable)/.test(model || ''); }
+function supportsEffort(model){ return /^claude-(opus-(5|4-[678])|sonnet-(5|4-6)|haiku-5|fable)/.test(model || ''); }
 /* Whether the web-search tool block is part of this session's request shape at all. It must not
    vary between the calls of one conversation: see the cache_control note in the Anthropic body. */
 function prov_searchCapable(model){ return !!(settings.search && P().search); }
@@ -1159,11 +1168,14 @@ const PROVIDERS = {
   anthropic: {
     label: 'Anthropic (Claude)', base: 'https://api.anthropic.com', fixedBase: true,
     keyHint: 'sk-ant-...', defaultModel: 'claude-sonnet-5', search: true,
-    // Sonnet 5 is newer AND cheaper than Sonnet 4.6; Opus 5 is the quality step up.
+    // Sonnet 5 is newer AND cheaper than Sonnet 4.6; Opus 5 is the quality step up. Sonnet 5.5
+    // (same price, rated "Fast"), Haiku 5.5 ("Fastest", a twentieth of the price) and Opus 5.5 are
+    // offered, not defaulted: which of them designs parts that pass is measured with
+    // `node headless/cli.mjs design … --models`, not assumed (models overview, fetched 2026-11-14).
     // The 5-family runs adaptive thinking by default and rejects temperature/top_p
     // and assistant prefill — this app sends none of those. Thinking blocks come
     // back before the text block; parse() below filters by type so they are ignored.
-    models: ['claude-sonnet-5','claude-opus-5','claude-opus-4-8','claude-sonnet-4-6','claude-haiku-4-5'],
+    models: ['claude-sonnet-5','claude-sonnet-5-5','claude-haiku-5-5','claude-opus-5-5','claude-opus-5','claude-opus-4-8','claude-sonnet-4-6','claude-haiku-4-5'],
     url: b => b.replace(/\/+$/,'') + '/v1/messages',
     headers: k => ({ 'content-type':'application/json', 'x-api-key': k,
       'anthropic-version':'2023-06-01', 'anthropic-dangerous-direct-browser-access':'true' }),
@@ -1260,6 +1272,12 @@ const settings = {
   set replay(v){ store.set('pf_replay', JSON.stringify(Array.isArray(v) ? v.filter(x => typeof x === 'string') : [])); },
   get clarify(){ return store.get('pf_clarify')||'ask'; }, set clarify(v){ store.set('pf_clarify',v); },
   get search(){ return store.get('pf_search')!=='off'; }, set search(v){ store.set('pf_search', v?'on':'off'); },
+  // Thinking effort for the designer (Claude models that take it). '' sends no effort field, which
+  // the effort page says behaves exactly like the model's default (high on Sonnet 5 / 5.5, medium
+  // on Opus 5.5 and Haiku 5.5). Lower effort thinks less, so a call returns sooner, but a part that
+  // then fails the gate costs a whole retry: measure the pair before changing it.
+  get effort(){ const v = store.get('pf_effort') || ''; return ['', 'low', 'medium', 'high'].includes(v) ? v : ''; },
+  set effort(v){ store.set('pf_effort', ['low', 'medium', 'high'].includes(v) ? v : ''); },
   get gate(){ return store.get('pf_gate')!=='off'; }, set gate(v){ store.set('pf_gate', v?'on':'off'); },
   // Off by default: it spends a vision call per generation, so it is opted into knowingly.
   get judgeOn(){ return store.get('pf_judge_on')==='on'; }, set judgeOn(v){ store.set('pf_judge_on', v?'on':'off'); },
@@ -6973,6 +6991,16 @@ if(SR){
 /* ---------------- Anthropic client ---------------- */
 let chat = [];
 let tokensIn = 0, tokensOut = 0, tokensCached = 0, tokensCacheWrite = 0;
+/* Every model call, timed: which model, at what effort, how long the reply took and how many tokens
+   it wrote (thinking included on Claude). A design's wait is mostly these calls, so this is the
+   first thing to read when it is slow. Bounded, and kept on window.__pfModelTimings for the console. */
+let modelCalls = 0, modelMs = 0;
+function noteModelCall(rec){
+  modelCalls++; modelMs += rec.ms;
+  const a = window.__pfModelTimings = window.__pfModelTimings || [];
+  a.push(rec);
+  if(a.length > 200) a.shift();
+}
 /* '1h' unless a provider rejects it (see the cache_control note in the Anthropic body builder). */
 let cacheTtl = '1h';
 function activeSystemPrompt(){ return isFlight() ? flightSystemPrompt() : SYSTEM_PROMPT; }
@@ -7024,8 +7052,9 @@ async function callClaude(userContent, opts = {}){
   // The body is rebuilt from `chat` on every attempt, never from the caller's argument: the turn
   // has already been decorated with the context line and the reference data.
   let res, detail = '';
+  const effort = settings.provider === 'anthropic' ? settings.effort || undefined : undefined, t0 = performance.now();
   try {
-    ({ res, detail } = await sendWithTtlFallback(() => prov.body(activeSystemPrompt(), chat, isFlight() ? 16000 : 9000, settings.search && prov.search && opts.search !== false)));
+    ({ res, detail } = await sendWithTtlFallback(() => prov.body(activeSystemPrompt(), chat, isFlight() ? 16000 : 9000, settings.search && prov.search && opts.search !== false, { effort })));
   } catch(netErr){
     chat.pop();
     throw new Error(reachError(netErr));
@@ -7038,6 +7067,7 @@ async function callClaude(userContent, opts = {}){
   }
   const data = await res.json();
   const [ti, to, tc = 0, tw = 0] = prov.usage(data); tokensIn += ti; tokensOut += to; tokensCached += tc; tokensCacheWrite += tw;
+  noteModelCall({ kind: 'design', model: settings.model, effort: effort || 'default', ms: Math.round(performance.now() - t0), tokensIn: ti, tokensOut: to, cacheRead: tc });
   const text = prov.parse(data);
   if(!text) throw new Error('The provider returned an empty reply. Check the model name in ⚙ Settings.');
   chat.push({ role:'assistant', content: text });
@@ -7107,10 +7137,12 @@ async function callClaudeOneShot(system, userText, opts = {}){
   if(prov.replay) throw new Error('Replay provides designer replies only; the judge, review and improve calls need a real provider.');
   // Same cache-TTL fallback as the main path: prov.body() reads the module-level cacheTtl, so a
   // gateway that rejects the field would otherwise fail a Review with a bare "API 400".
+  const t0 = performance.now();
   const { res, detail } = await sendWithTtlFallback(() => prov.body(system, [{ role:'user', content: userText }], opts.maxTokens || 1500, false, { model: opts.model, effort: opts.effort }));
   if(!res.ok) throw new Error(`API ${res.status}: ${apiHttpError(res.status, detail)}`);
   const data = await res.json();
   const [ti, to, tc = 0, tw = 0] = prov.usage(data); tokensIn += ti; tokensOut += to; tokensCached += tc; tokensCacheWrite += tw;
+  noteModelCall({ kind: 'one-shot', model: opts.model || settings.model, effort: opts.effort || 'default', ms: Math.round(performance.now() - t0), tokensIn: ti, tokensOut: to, cacheRead: tc });
   return prov.parse(data);
 }
 function parseCode(text){
@@ -8330,7 +8362,7 @@ $('btnSettings').onclick = () => {
   $('setEndpoint').value = endpointKind(settings.base); dlgEndpointKind = $('setEndpoint').value;
   syncProviderUI();
   $('setReplay').value = settings.replay.join('\n---\n');
-  $('setClarify').value = settings.clarify; $('setSearch').checked = settings.search;
+  $('setClarify').value = settings.clarify; $('setSearch').checked = settings.search; $('setEffort').value = settings.effort;
   $('setGate').checked = settings.gate;
   $('setJudge').checked = settings.judgeOn;
   $('setJudgeModel').value = settings.judgeModel;
@@ -8344,7 +8376,8 @@ $('btnSettings').onclick = () => {
   $('setTess').value = settings.tessTol; $('setEnv').value = settings.envelope ? settings.envelope.join('×') : '';
   syncGradeUI();
   const b = settings.bed; $('bedX').value=b[0]; $('bedY').value=b[1]; $('bedZ').value=b[2];
-  $('tokenStats').textContent = tokensIn+tokensOut > 0 ? `This session: ${(tokensIn/1000).toFixed(1)}k in / ${(tokensOut/1000).toFixed(1)}k out tokens` + (tokensCached ? ` · ${(tokensCached/1000).toFixed(1)}k read from cache at 10%${tokensCacheWrite ? `, ${(tokensCacheWrite/1000).toFixed(1)}k written` : ''}` : '') : '';
+  $('tokenStats').textContent = tokensIn+tokensOut > 0 ? `This session: ${(tokensIn/1000).toFixed(1)}k in / ${(tokensOut/1000).toFixed(1)}k out tokens` + (tokensCached ? ` · ${(tokensCached/1000).toFixed(1)}k read from cache at 10%${tokensCacheWrite ? `, ${(tokensCacheWrite/1000).toFixed(1)}k written` : ''}` : '')
+      + (modelCalls ? ` · ${modelCalls} model call${modelCalls > 1 ? 's' : ''}, ${(modelMs/1000).toFixed(1)} s waiting for the model` : '') : '';
   dlg.showModal();
 };
 /* printer picker: populate grouped by brand from the hardwired database */
@@ -8402,6 +8435,7 @@ function syncProviderUI(){
   for(const id of ['lblKey', 'setKey', 'lblModel', 'setModel']) $(id).style.display = prov.replay ? 'none' : '';
   $('setModel').placeholder = prov.fixedBase ? '' : 'model id from your gateway, e.g. anthropic/claude-sonnet-5';
   $('setSearch').disabled = !prov.search;
+  $('setEffort').disabled = prov !== PROVIDERS.anthropic;   // output_config.effort is a Claude request field
   $('provNote').textContent = prov.replay
     ? 'Nothing leaves this page. The designer\'s replies come from the queue below; the judge, review and improve buttons need a real provider.'
     : prov.search
@@ -8511,6 +8545,7 @@ $('setSave').onclick = () => {
   settings.model = modelIdBare($('setModel').value.trim()) || P().defaultModel;
   settings.clarify = $('setClarify').value;
   settings.search = $('setSearch').checked;
+  settings.effort = $('setEffort').value;
   settings.gate = $('setGate').checked;
   settings.judgeOn = $('setJudge').checked;
   settings.judgeModel = $('setJudgeModel').value.trim();

@@ -29,11 +29,21 @@ const SCRIPTS = {
 };
 let busyCalls = 0;
 const seen = [];
+let overloadedCalls = 0;
 const server = http.createServer(async (req, res) => {
   let body = ''; for await (const c of req) body += c;
   const j = body ? JSON.parse(body) : {};
-  seen.push({ url: req.url, auth: req.headers.authorization ?? null, body: j });
+  seen.push({ url: req.url, auth: req.headers.authorization ?? null, apiKey: req.headers['x-api-key'] ?? null, body: j });
   const send = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+  // Anthropic's Messages API: thinking block first (empty, as the 5 family returns it by default), then text
+  if(req.url === '/v1/messages'){
+    if(j.model === 'overloaded' && (overloadedCalls++) < 1) return send(529, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } });
+    const turn = (j.messages || []).filter(m => m.role === 'assistant').length;
+    const scripted = SCRIPTS[String(j.model).replace(/^claude-sonnet-5-/, '')];   // claude-sonnet-5-fixer plays "fixer"
+    const text = scripted ? scripted[Math.min(turn, scripted.length - 1)] : PLATE;
+    return send(200, { content: [{ type: 'thinking', thinking: '' }, { type: 'text', text }], stop_reason: 'end_turn',
+      usage: { input_tokens: 100, output_tokens: 200, cache_read_input_tokens: 50, cache_creation_input_tokens: 0 } });
+  }
   if(req.headers.authorization === 'Bearer bad') return send(401, { error: { message: 'Incorrect API key provided' } });
   if(req.url === '/v1/models') return send(200, { data: [{ id: 'good' }, { id: 'gpt-5.9' }, { id: 'chatty' }] });
   // Google's overload answer, in Google's error shape, on the first two calls for this model
@@ -139,4 +149,59 @@ test('a quota that stays spent (429) fails with the provider\'s own words, read 
   const r = await llm.providerCheck(llm.resolve({ base, key: 'k', model: 'broke' }), { design: false });
   assert.equal(r.verdict, 'unusable');
   assert.match(r.steps.chat.error, /HTTP 429[\s\S]*You exceeded your current quota/);
+});
+
+// Claude, the app's default provider, through the app's own Anthropic request body: the same key
+// header, cached system block, web-search tool and effort field the browser sends.
+const anthropicBase = `http://127.0.0.1:${server.address().port}`;
+const messagesCalls = () => seen.filter(x => x.url === '/v1/messages');
+
+test('Claude: no key is not run, and says which variable to set', () => {
+  const saved = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+  const r = llm.resolve({ endpoint: 'anthropic' });
+  if(saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
+  assert.match(r.error, /ANTHROPIC_API_KEY/);
+});
+
+test('Claude: effort when asked, web search on the first attempt only, and the time split model / checks', { timeout: 120000 }, async () => {
+  const before = messagesCalls().length;
+  const r = await llm.design(llm.resolve({ endpoint: 'anthropic', base: anthropicBase, key: 'k', model: 'claude-sonnet-5-fixer' }), 'a 40 mm square spacer plate, 5 mm thick, one 6.6 mm hole', { grade: 'hobby', effort: 'medium', search: true });
+  assert.equal(r.value.verdict, 'pass'); assert.equal(r.value.chosen, 2);
+  const calls = messagesCalls().slice(before);
+  assert.equal(calls.length, 2);
+  for(const c of calls){
+    assert.equal(c.apiKey, 'k', 'the key goes in x-api-key, as the app sends it');
+    assert.ok(c.body.system[0].cache_control, 'the system block is cached');
+    assert.deepEqual(c.body.output_config, { effort: 'medium' });
+  }
+  assert.ok(calls[0].body.tools && !calls[0].body.tool_choice, 'the first attempt may search');
+  assert.deepEqual(calls[1].body.tool_choice, { type: 'none' }, 'a retry keeps the tool block (cache) but may not search');
+  assert.equal(r.value.effort, 'medium');
+  assert.equal(r.value.tokens_out, 400);
+  // reported apart, and together no more than the whole loop (a cached check can take 0 ms)
+  assert.ok(Number.isFinite(r.value.model_ms) && Number.isFinite(r.value.check_ms), 'model and check time are reported apart');
+  assert.ok(r.value.model_ms + r.value.check_ms <= r.ms + 1);
+  assert.ok(r.value.attempts.every(a => Number.isFinite(a.check_ms)));
+});
+
+test('Claude: the model default sends no effort, and search off sends no tool at all', { timeout: 120000 }, async () => {
+  const before = messagesCalls().length;
+  const r = await llm.design(llm.resolve({ endpoint: 'anthropic', base: anthropicBase, key: 'k', model: 'good' }), 'a 40 mm square spacer plate', { grade: 'hobby', search: false });
+  assert.equal(r.value.verdict, 'pass');
+  const [c] = messagesCalls().slice(before);
+  assert.equal('output_config' in c.body, false, 'no effort field: the model\'s own default');
+  assert.equal('tools' in c.body, false);
+  assert.equal(r.value.effort, 'default');
+});
+
+test('Claude: a model id the app does not know as taking effort is sent none, rather than a 400', async () => {
+  const before = messagesCalls().length;
+  await llm.chat(llm.resolve({ endpoint: 'anthropic', base: anthropicBase, key: 'k', model: 'claude-3-haiku' }), 'system', [{ role: 'user', content: 'hi' }], { effort: 'low' });
+  assert.equal('output_config' in messagesCalls()[before].body, false);
+});
+
+test('Claude: an overloaded answer (529) is retried, and the call then succeeds', async () => {
+  const r = await llm.chat(llm.resolve({ endpoint: 'anthropic', base: anthropicBase, key: 'k', model: 'overloaded' }), 'system', [{ role: 'user', content: 'hi' }]);
+  assert.match(r.text, /openscad/);
+  assert.equal(r.tokens_out, 200);
 });

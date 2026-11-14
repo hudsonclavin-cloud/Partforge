@@ -25,6 +25,7 @@ one `Gen N:` line per iteration) is the history; this is the state.
 | The ten chat eval answers are what the tools return today | `headless/test/eval-truth.test.mjs` | `node tests/run.mjs` |
 | The engine renders with OpenSCAD's Manifold kernel and falls back to CGAL only for what Manifold cannot render. On the twenty reference parts that is 45× faster (274 s to 6.1 s for the full gate), with every volume, size, measured dimension (101 compared), verdict and failure message unchanged | `tests/engine-backend.test.mjs` (the app and headless render through the same function; the fallback rules, against a scripted engine and the real one); the CGAL-vs-Manifold comparison is recorded under Gen 38 | `node tests/run.mjs` |
 | A joint whose parts only touch reads as a touch under either kernel: not a join in hobby grade, one monolith in flight grade; a gap is a gap | `solidsTouch`, 12 assertions in `tests/flight-cmm.test.mjs`; end to end in `headless/test/api.test.mjs` | `node tests/run.mjs` |
+| The thinking-effort setting sends nothing at its default (the model's own effort, as before), sends `output_config.effort` when chosen, and only to Claude models that take it. Every model call is timed, and the session's wait is shown. The headless design loop drives Claude through the app's own request and reports model and check time apart | `tests/harness/model-speed.mjs` (12 checks; 3 planted regressions each fail by name); 5 Anthropic mock-server checks in `headless/test/llm.test.mjs` | `cd tests/harness && node model-speed.mjs`; `node tests/run.mjs` |
 | A flight share link opens as checked: a fresh browser switches to flight grade and measures on arrival; old links open as before | `tests/harness/share-link.mjs`, real Chromium | `tests/harness/README.md` |
 | A declared safety factor can name a document, revision and clause instead of a number the tool invented | `design_factors_nasa` rows quote the requirement sentence they were read from; 25 assertions | `node tests/run.mjs` |
 | A DXF the user drew becomes a solid, with every coordinate read rather than inferred, and refusals that name what is wrong and where | 55 assertions against 13 fixtures written by `ezdxf`, not by hand | `node tests/run.mjs` |
@@ -305,6 +306,34 @@ one `Gen N:` line per iteration) is the history; this is the state.
     simple part's wall-clock (61 of 70 s for the hobby plate), so the kernel change shortens
     complex flight parts far more than simple ones.
 
+- **Gen 39** — the model's share of a design's wait: settings and a way to measure, no new defaults.
+  - **Where the time goes:** with the gate at about a second, a design is mostly model calls.
+    Each call thinks, then writes the whole file, and a design is one call plus one per gate
+    retry, after an optional clarifying round. The recorded live run spent 61 of 70 s in the
+    model on the hobby plate. The prompt is cached on Anthropic (1-hour entry), so input is not
+    where the time goes.
+  - **Added:**
+    - A *Thinking effort* setting for Claude. *Model default* sends nothing, so today's requests
+      are unchanged.
+    - The current models offered: Sonnet 5.5, Haiku 5.5 and Opus 5.5. Facts are from Anthropic's
+      pages fetched 2026-11-14: Sonnet 5.5 rated "Fast" at Sonnet 5's price, Haiku 5.5 "Fastest"
+      at a twentieth of it, and effort defaults of high on Sonnet 5 / 5.5 and medium on Opus 5.5 /
+      Haiku 5.5.
+    - Effort and the dynamic-filtering search tool recognised for Haiku 5.5. Web search supports
+      it, and filtering is "Claude 4.6 and later".
+    - Every model call timed (`window.__pfModelTimings`, and the Settings line).
+    - `headless/cli.mjs design` drives Claude through the app's own Anthropic request (key in
+      `ANTHROPIC_API_KEY`), with `model@effort`, `--effort` and `--search off`. Each run reports
+      model time and check time apart, with attempts and verdict.
+  - **Not measured:**
+    - No billed call has run. This sandbox has no Anthropic key, and nothing billed runs without
+      the owner's yes.
+    - So no setting is called faster, and no default changed. Lower effort or a smaller model
+      answers sooner per call, but is only a faster *design* if the first attempt still passes.
+      The `design --models` comparison on the bench prompts is what would show it.
+  - **Not done:** streaming. It would make the wait feel shorter, with text arriving as it is
+    written, more than make it shorter, and it touches every provider's reply parsing.
+
 ## Open, with numbers
 
 1. **The SPEC part batch re-renders the part.** For containment and joint checks the SPEC
@@ -349,7 +378,7 @@ persistence paths survive a reload beyond the "Welcome back" slot.
 
 ## How to pick this up
 
-    node tests/run.mjs                      # 746 assertions + 23 node:test + 49 headless checks + the rendered study page; ~13 s; must be green before any commit
+    node tests/run.mjs                      # 746 assertions + 23 node:test + 54 headless checks + the rendered study page; ~13 s; must be green before any commit
     cd headless && npm install              # once; then `node build.mjs` after any index.html change the drift guard flags
     cd headless && npm run test:parity      # headless vs browser verdicts + eval answers on their own (~6 s; also in run.mjs)
     node tools/db/embed.mjs                 # after editing data/tables/*.json

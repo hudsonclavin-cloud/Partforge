@@ -175,3 +175,19 @@ checked in parallel. A browser that cannot be launched exits 3 and is reported a
 Planted violations show why both checks exist. A number that a script inserts, a hiding rule that
 names no element, and an unclassed dashed line each pass the source check and fail this one. Its
 first run found a 26 px logo link and 41 px `<summary>` rows on touch screens.
+
+## The model-speed controls
+
+    node model-speed.mjs                             # needs the harness server; the Anthropic API is intercepted
+
+Checks the thinking-effort setting and the call timing on the real app:
+- **Effort:** at *Model default* no effort field is sent (the model's own, as before the setting
+  existed), and a chosen effort goes out as `output_config.effort`.
+- **Haiku 5.5:** takes effort and gets the dynamic-filtering search tool.
+- **Settings dialog:** offers the current models, keeps the saved choice, and disables the control
+  for the OpenAI-compatible provider, whose request never carries it.
+- **Timing:** every call lands in `window.__pfModelTimings`, and the Settings line reports the
+  session's wait for the model.
+
+Planted regressions (the design call ignoring the setting, Haiku 5.5 dropped from effort, an
+untimed call) each fail it by name.

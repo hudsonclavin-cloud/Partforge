@@ -101,9 +101,18 @@ lose the other one. **Save** commits; **Close** discards.
   separated by a line containing only `---`, and Generate runs the real checks and retry
   decision against them).
 - **Model** — free text with a suggestion list: `claude-sonnet-5` (the default),
-  `claude-opus-5`, `claude-opus-4-8`, `claude-sonnet-4-6`, `claude-haiku-4-5`.
+  `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-opus-4-8`,
+  `claude-sonnet-4-6`, `claude-haiku-4-5`. Anthropic rates Sonnet 5.5 "Fast" and Haiku 5.5
+  "Fastest", at Sonnet 5's price and a twentieth of it. They are offered, not made the default:
+  whether they design parts that pass has not been measured yet (see *Faster designs* below).
 - **Judge model** — used only for the intent score. Blank means the same model as the designer.
 - **Before designing** — *Ask clarifying questions first* or *Just build — never ask*.
+- **Thinking effort** (Claude only; disabled for other providers) — *Model default*, *High*,
+  *Medium — faster* or *Low — fastest*. *Model default* sends nothing, which is exactly today's
+  behaviour: high on Sonnet 5 and 5.5, medium on Opus 5.5 and Haiku 5.5. Lower effort thinks
+  less, so each reply comes sooner. But a part that then fails the checks costs a whole retry, so
+  a lower setting is only faster if the first attempt still passes. That has not been measured
+  yet.
 - **Let the designer search the web** — on by default, Anthropic only (the box is disabled for
   other providers), about 1¢ a search.
 - **"does it read as what you asked for"** — off by default. One extra vision call after each
@@ -128,7 +137,9 @@ lose the other one. **Save** commits; **Close** discards.
 - **Part color** — viewer only.
 
 At the foot of the dialog, once you have spent anything, a line gives this session's input and
-output tokens and how much was read from the prompt cache.
+output tokens, how much was read from the prompt cache, and how many model calls it made and how
+long it waited for them. Each call's model, effort, seconds and tokens are kept in
+`window.__pfModelTimings`, for the browser console.
 
 Changing the grade clears the conversation and swaps the templates and the suggestion chips,
 because the designer is working from a different doctrine.
@@ -560,6 +571,27 @@ it, come back from Manifold as an empty intersection, where CGAL returned the sh
 zero-thickness sheet. So an empty intersection is now checked against the two parts' own
 meshes (`solidsTouch`), and a touch reads as a touch under either kernel.
 
+**Faster designs: the model's share.** With the check down to about a second, a design's wait is
+mostly the model. Each call thinks, then writes the whole file. A design can also take several
+calls: a round of clarifying questions, then one call per gate retry.
+- **Measured from live runs:** on the recorded Gemini run, 61 of the hobby plate's 70 s was the model.
+- **What controls it:**
+  - the model;
+  - its thinking effort;
+  - how often the first attempt passes, since every retry is a whole new file.
+
+These are now settings and a measurement tool, not new defaults:
+- **Thinking effort and the current models** are in ⚙ Settings, as above.
+- **Every call is timed** in the app.
+- **`headless/cli.mjs design`** takes Claude models and an effort per run. It prints each run's model
+  time, check time, attempts and verdict side by side, which is the comparison that decides
+  whether a faster setting is also a faster design:
+
+      ANTHROPIC_API_KEY=… node headless/cli.mjs design "a 6 in centering ring for a 54 mm motor" --grade flight --human \
+        --models anthropic:claude-sonnet-5,anthropic:claude-sonnet-5@medium,anthropic:claude-sonnet-5-5,anthropic:claude-haiku-5-5
+
+The defaults stay as they were until that comparison has been run on the bench prompts.
+
 **🧩 Parts** colours each declared part exactly as the checker saw it; the chips in
 the report's Spec check row use the same colours.
 
@@ -694,7 +726,7 @@ mill certificate; the process capabilities are vendor design-guide numbers. The 
 `tests/` extract the engineering, measurement and declaration modules straight out of
 `index.html` and check them against analytic solids, the 1976 Standard Atmosphere, a published
 flutter worked example, meshes the real engine produced, and the tier and provenance rules
-(`node tests/run.mjs`, 746 assertions plus 23 `node:test` checks on the local proxy, the Cloudflare Worker, the provider error text, the render path and the Engine Design Study page; no dependencies — plus 49 checks on the headless package once `headless/` is npm-installed, among them parity with the browser on the ten reference parts, and the Engine Design Study page rendered in Chromium when Playwright is installed). Two files a real generation produced
+(`node tests/run.mjs`, 746 assertions plus 23 `node:test` checks on the local proxy, the Cloudflare Worker, the provider error text, the render path and the Engine Design Study page; no dependencies — plus 54 checks on the headless package once `headless/` is npm-installed, among them parity with the browser on the ten reference parts, and the Engine Design Study page rendered in Chromium when Playwright is installed). Two files a real generation produced
 during the first dry run live in `tests/dryrun/` with the failures each must earn — the checks
 are tested against what a model actually writes, not only against templates written to pass.
 

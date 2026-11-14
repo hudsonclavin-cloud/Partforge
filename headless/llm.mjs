@@ -10,6 +10,7 @@ import { core } from './partforge.mjs';
 
 // Where a key for each endpoint is looked for. A key is never printed.
 export const KEY_ENV = {
+  anthropic: ['ANTHROPIC_API_KEY'],
   openai: ['OPENAI_API_KEY'], gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'], groq: ['GROQ_API_KEY'],
   mistral: ['MISTRAL_API_KEY'], openrouter: ['OPENROUTER_API_KEY'], cohere: ['COHERE_API_KEY', 'CO_API_KEY'],
   zai: ['ZAI_API_KEY', 'ZHIPU_API_KEY'], nvidia: ['NVIDIA_API_KEY'], huggingface: ['HF_TOKEN', 'HUGGINGFACE_API_KEY'],
@@ -19,6 +20,14 @@ const envKey = (kind) => (KEY_ENV[kind] || []).map(n => process.env[n]).find(Boo
 
 /** {endpoint:'groq'} or {base:'https://…'} (+ key, model) → a resolved connection, or a refusal reason. */
 export function resolve({ endpoint, base, key, model } = {}){
+  // The app's default provider, through its own Anthropic request body (PROVIDERS.anthropic): the
+  // cached system block, the web-search tool, output_config.effort. Not in ENDPOINTS, which lists
+  // the OpenAI-compatible connections.
+  if(endpoint === 'anthropic'){
+    const a = core.PROVIDERS.anthropic, k = key ?? envKey('anthropic');
+    if(!k) return { error: 'no key for anthropic: set ANTHROPIC_API_KEY', kind: 'anthropic', skipped: true };
+    return { kind: 'anthropic', label: 'Anthropic', base: (base || a.base).replace(/\/+$/, ''), key: k, model: model || process.env.PF_MODEL_ANTHROPIC || a.defaultModel, cors: 'yes' };
+  }
   const kind = endpoint || (base ? core.endpointKind(base) : 'openai');
   const e = core.ENDPOINTS[kind];
   if(!e) return { error: `unknown endpoint "${endpoint}"; known: ${Object.keys(core.ENDPOINTS).join(', ')}` };
@@ -29,7 +38,6 @@ export function resolve({ endpoint, base, key, model } = {}){
   return { kind, label: e.label.split(' — ')[0], base: url, key: k, model: model || process.env['PF_MODEL_' + kind.toUpperCase()] || e.example || '', cors: e.cors };
 }
 
-const headersFor = (key) => core.PROVIDERS.openai.headers(key);
 async function asJson(res){ const t = await res.text(); try { return JSON.parse(t); } catch(e){ return { _text: t.slice(0, 300) }; } }
 function httpError(conn, status, data){
   // the app's own reader: Google sends [{error:{message}}], OpenAI {error:{message}}
@@ -50,16 +58,18 @@ export async function listModels(conn, { timeoutMs = 30000 } = {}){
 
 export const RETRY_WAITS_MS = (process.env.PF_RETRY_WAITS_MS || '5000,15000,40000').split(',').map(Number).filter(n => n >= 0);
 /** One chat completion with the app's own request body. */
-export async function chat(conn, system, messages, { maxTokens = 1500, timeoutMs = 180000 } = {}){
-  const prov = core.PROVIDERS.openai, t0 = performance.now();
-  const body = prov.body(system, messages, maxTokens, false, { model: conn.model });
-  // Free tiers shed load: Gemini answers 503 "high demand" and 429 when a minute's quota is spent.
-  // Both are temporary, so they are retried with backoff (honouring Retry-After) before failing.
+export async function chat(conn, system, messages, { maxTokens = 1500, timeoutMs = 180000, effort, search = false } = {}){
+  const prov = conn.kind === 'anthropic' ? core.PROVIDERS.anthropic : core.PROVIDERS.openai, t0 = performance.now();
+  // effort is a Claude field (output_config.effort); the OpenAI-compatible body ignores it
+  const body = prov.body(system, messages, maxTokens, search, { model: conn.model, effort });
+  // Free tiers shed load: Gemini answers 503 "high demand" and 429 when a minute's quota is spent,
+  // and Anthropic answers 529 when overloaded. All are temporary, so they are retried with backoff
+  // (honouring Retry-After) before failing.
   let res, data;
   for(let attempt = 0; ; attempt++){
-    res = await fetch(prov.url(conn.base), { method: 'POST', headers: headersFor(conn.key), body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    res = await fetch(prov.url(conn.base), { method: 'POST', headers: prov.headers(conn.key), body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
     data = await asJson(res);
-    if(!(res.status === 503 || res.status === 429) || attempt >= RETRY_WAITS_MS.length) break;
+    if(!(res.status === 503 || res.status === 429 || res.status === 529) || attempt >= RETRY_WAITS_MS.length) break;
     const after = +res.headers.get('retry-after');
     await new Promise(r => setTimeout(r, after > 0 && after < 120 ? after * 1000 : RETRY_WAITS_MS[attempt]));
   }
@@ -138,16 +148,20 @@ export async function providerCheck(conn, { grade = 'hobby', prompt, design = tr
 // ---------------------------------------------------------------------------------------------
 const declaredScore = (v) => v && v.declared ? Object.values(v.declared).reduce((a, b) => a + b, 0) : 0;
 
-export async function design(conn, prompt, { grade = 'hobby', maxRetries, onAttempt } = {}){
+export async function design(conn, prompt, { grade = 'hobby', maxRetries, onAttempt, effort, search = true } = {}){
   const t0 = performance.now(), system = systemFor(grade), attempts = [];
   const messages = [{ role: 'user', content: firstTurn(prompt, grade) }];
-  let best = null, floor = null, budget = maxRetries ?? 2, tokensOut = 0;
+  let best = null, floor = null, budget = maxRetries ?? 2, tokensOut = 0, modelMs = 0, checkMs = 0;
+  // As the app does on Claude: the web-search tool on the first attempt (unless turned off), never
+  // on a retry, which already has the measurements. Off, the tool block is not sent at all.
+  if(conn.kind === 'anthropic'){ core.settings.provider = 'anthropic'; core.settings.search = !!search; }
   for(let n = 1; n <= 1 + budget; n++){
     let r;
     // a flight-grade file from a thinking model can take minutes to write
-    try { r = await chat(conn, system, messages, { maxTokens: grade === 'flight' ? 16000 : 9000, timeoutMs: grade === 'flight' ? 420000 : 240000 }); }
+    try { r = await chat(conn, system, messages, { maxTokens: grade === 'flight' ? 16000 : 9000, timeoutMs: grade === 'flight' ? 420000 : 240000,
+      effort, search: conn.kind === 'anthropic' && !!search && n === 1 }); }
     catch(err){ attempts.push({ n, verdict: 'api_error', error: String(err.message || err).slice(0, 300) }); onAttempt && onAttempt(attempts.at(-1)); break; }
-    tokensOut += r.tokens_out || 0;
+    tokensOut += r.tokens_out || 0; modelMs += r.ms || 0;
     messages.push({ role: 'assistant', content: r.text });
     // PF_TRANSCRIPT=file.jsonl keeps every reply, for seeing what a model actually sent
     if(process.env.PF_TRANSCRIPT) (await import('node:fs')).appendFileSync(process.env.PF_TRANSCRIPT, JSON.stringify({ model: conn.model, n, ms: r.ms, tokens_out: r.tokens_out, text: r.text }) + '\n');
@@ -158,13 +172,15 @@ export async function design(conn, prompt, { grade = 'hobby', maxRetries, onAtte
       onAttempt && onAttempt(attempts.at(-1));
       continue;
     }
+    const tc = performance.now();
     const env = await check(code, { grade, timeoutMs: 180000 });
+    const check_ms = Math.round(performance.now() - tc); checkMs += check_ms;
     const v = env.value || {};
     const score = declaredScore(v);
     if(floor === null && v.verdict !== 'render_error') floor = score;
     const below = floor !== null && score < floor;
     const a = { n, verdict: env.refusal ? env.refusal.code : v.verdict, fails: (v.fails || []).length, first_fail: (v.fails || [])[0] ? v.fails[0].split(':')[0] : null,
-      declared: score, below_floor: below, ms: r.ms, tokens_out: r.tokens_out };
+      declared: score, below_floor: below, ms: r.ms, tokens_out: r.tokens_out, check_ms };
     attempts.push(a); onAttempt && onAttempt(a);
     // the app's budget once the first candidate's declaration is known
     if(n === 1 && maxRetries == null && v.spec) budget = core.gateRetryBudget({ spec: { parts: v.spec.parts || [] } });
@@ -183,7 +199,9 @@ export async function design(conn, prompt, { grade = 'hobby', maxRetries, onAtte
     ok: true, tool: 'design', value: {
       verdict: passed ? 'pass' : best ? 'fail' : 'no_part', endpoint: conn.kind, model: conn.model, grade,
       attempts, chosen: best ? best.a.n : null, fails: best ? best.env.value.fails : [], code: best ? best.code : null,
-      tokens_out: tokensOut,
+      tokens_out: tokensOut, effort: effort || 'default', search: conn.kind === 'anthropic' ? !!search : false,
+      // where the wait went: the model's replies, PartForge's checks, and the whole loop (envelope ms)
+      model_ms: modelMs, check_ms: checkMs,
     },
     confidence: 'measured', provenance: [{ source: 'PartForge app checks, extracted from index.html' }, { source: `${conn.kind} ${conn.model}` }],
     assumptions: ['the model was sent the app\'s system prompt, first turn and retry prompts; questions were turned off'],

@@ -15,6 +15,8 @@
 //   partforge provider-check --base https://…/v1 --key K --model M     (any OpenAI-compatible endpoint)
 //   partforge design "a 6 in centering ring for a 54 mm motor" --endpoint gemini [--grade flight] [--retries N] [--out part.scad]
 //   partforge design "…" --models gemini:gemini-3.6-flash,groq:openai/gpt-oss-120b   (same prompt, several models, compared)
+//   partforge design "…" --models anthropic:claude-sonnet-5,anthropic:claude-sonnet-5@medium,anthropic:claude-haiku-5-5 --grade flight --human
+//                     (ANTHROPIC_API_KEY; model@low|medium|high or --effort sets Claude's thinking effort; --search off drops web search)
 //     keys come from OPENAI_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, MISTRAL_API_KEY, OPENROUTER_API_KEY,
 //     COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, HF_TOKEN, OLLAMA_API_KEY, LLM7_TOKEN; never printed
 //   --human: the summary line, the failures and the view link instead of JSON
@@ -32,7 +34,8 @@ const human = bool('--human'), doc = bool('--doc'), noCache = bool('--no-cache')
 const grade = flag('--grade'), timeout = flag('--timeout'), stl = flag('--stl');
 const endpoint = flag('--endpoint'), base = flag('--base'), key = flag('--key'), model = flag('--model');
 const all = bool('--all'), noDesign = bool('--no-design');
-const models = flag('--models'), retries = flag('--retries'), outFile = flag('--out');
+const models = flag('--models'), retries = flag('--retries'), outFile = flag('--out'), effortFlag = flag('--effort'), searchFlag = flag('--search');
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const mode = flag('--mode'), height = flag('--height'), units = flag('--units'), layer = flag('--layer');
 const [cmd, arg] = argv;
 const read = (p) => p === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(p, 'utf8');
@@ -50,21 +53,26 @@ try {
       const llm = await import('./llm.mjs');
       const prompt = argv.slice(1).join(' ').trim();
       if(!prompt) usage();
-      const targets = models ? models.split(',').map(t => { const [ep, ...m] = t.split(':'); return { endpoint: ep, model: m.join(':') }; }) : [{ endpoint, base, key, model }];
+      if(effortFlag && !EFFORTS.includes(effortFlag)) usage();
+      // model@effort sets that run's effort, so one command compares efforts side by side
+      const targets = models ? models.split(',').map(t => { const [ep, ...m] = t.split(':'); let mdl = m.join(':'), eff;
+        const at = mdl.match(/@(low|medium|high|xhigh|max)$/); if(at){ eff = at[1]; mdl = mdl.slice(0, -at[0].length); }
+        return { endpoint: ep, model: mdl, effort: eff }; }) : [{ endpoint, base, key, model }];
       const runs = [];
       for(const t of targets){
         const conn = llm.resolve(t);
         if(conn.error){ runs.push({ ok: false, tool: 'design', value: null, refusal: { code: 'invalid_input', reason: conn.error, what_would_help: 'set the key variable it names, or pass --key' }, summary: conn.error }); continue; }
-        if(human) process.stderr.write(`${conn.kind} ${conn.model}:\n`);
-        runs.push(await llm.design(conn, prompt, { grade: grade || 'hobby', maxRetries: retries != null ? +retries : undefined,
+        const eff = t.effort || effortFlag || undefined;
+        if(human) process.stderr.write(`${conn.kind} ${conn.model}${eff ? ' @' + eff : ''}:\n`);
+        runs.push(await llm.design(conn, prompt, { grade: grade || 'hobby', maxRetries: retries != null ? +retries : undefined, effort: eff, search: searchFlag !== 'off',
           onAttempt: a => human && process.stderr.write(`  attempt ${a.n}: ${a.verdict}${a.fails ? ` (${a.fails} fail${a.fails > 1 ? 's' : ''}: ${a.first_fail})` : ''}${a.below_floor ? ' — declares less than attempt 1' : ''}${a.ms ? `  ${(a.ms / 1000).toFixed(1)} s` : ''}${a.error ? ' — ' + a.error : ''}\n`) }));
       }
       const best = runs.find(r => r.value && r.value.verdict === 'pass') || runs.find(r => r.value && r.value.code);
       if(outFile && best && best.value.code){ fs.writeFileSync(outFile, best.value.code); }
-      env = runs.length === 1 ? runs[0] : { ok: true, tool: 'design', value: runs.map(r => r.value ? { endpoint: r.value.endpoint, model: r.value.model, verdict: r.value.verdict, attempts: r.value.attempts.length, chosen: r.value.chosen, fails: r.value.fails.length, tokens_out: r.value.tokens_out, ms: r.ms } : { verdict: 'not_run', reason: r.summary }),
+      env = runs.length === 1 ? runs[0] : { ok: true, tool: 'design', value: runs.map(r => r.value ? { endpoint: r.value.endpoint, model: r.value.model, verdict: r.value.verdict, attempts: r.value.attempts.length, chosen: r.value.chosen, fails: r.value.fails.length, tokens_out: r.value.tokens_out, effort: r.value.effort, model_ms: r.value.model_ms, check_ms: r.value.check_ms, ms: r.ms } : { verdict: 'not_run', reason: r.summary }),
         summary: runs.map(r => r.summary).join('\n'), view_url: best && best.view_url };
       if(human && runs.length > 1){
-        for(const r of env.value) process.stdout.write(`${String(r.endpoint || '').padEnd(12)} ${String(r.model || '').slice(0, 36).padEnd(36)} ${String(r.verdict).padEnd(8)} attempts ${r.attempts ?? '—'}  fails ${r.fails ?? '—'}  out-tokens ${r.tokens_out ?? '—'}\n`);
+        for(const r of env.value) process.stdout.write(`${String(r.endpoint || '').padEnd(12)} ${String(r.model || '').slice(0, 36).padEnd(36)} ${String(r.verdict).padEnd(8)} attempts ${r.attempts ?? '—'}  fails ${r.fails ?? '—'}  out-tokens ${r.tokens_out ?? '—'}  effort ${r.effort ?? '—'}  model ${r.model_ms != null ? (r.model_ms / 1000).toFixed(1) + ' s' : '—'}  checks ${r.check_ms != null ? (r.check_ms / 1000).toFixed(1) + ' s' : '—'}  total ${r.ms != null ? (r.ms / 1000).toFixed(1) + ' s' : '—'}\n`);
       }
       if(outFile && best) process.stderr.write(`wrote ${outFile}\n`);
       break;

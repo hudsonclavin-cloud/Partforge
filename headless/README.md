@@ -58,6 +58,7 @@ the app's extracted `ENDPOINTS`, `PROVIDERS.openai.body`, system prompt, first t
 
     node cli.mjs design "a 6 in centering ring for a 54 mm motor" --endpoint gemini --grade flight --human --out ring.scad
     node cli.mjs design "…" --models gemini:gemini-3.6-flash,groq:openai/gpt-oss-120b,kilo:kilo-auto/free --human
+    node cli.mjs design "…" --models anthropic:claude-sonnet-5,anthropic:claude-sonnet-5@medium,anthropic:claude-haiku-5-5 --grade flight --human
 
 This is the app's Generate loop without the page.
 - **Same inputs:** the same system prompt and first turn as the app.
@@ -69,7 +70,16 @@ This is the app's Generate loop without the page.
   file, and the link opens it in the app.
 
 `--models` runs the same prompt on several models and prints them side by side. Use it to pick
-which free tier can actually design parts.
+which free tier can actually design parts, or which setting is actually faster:
+- **Claude** (`anthropic:<model>`, key in `ANTHROPIC_API_KEY`) goes through the app's own
+  Anthropic request: the cached system block, web search on the first attempt only, and
+  `output_config.effort` when one is set.
+- **Effort:** `model@low|medium|high` (or `--effort`) sets Claude's thinking effort for that run.
+  It is sent only to models that take it, never to OpenAI-compatible endpoints.
+- **Search:** `--search off` drops the web-search tool.
+- **Timing:** each run reports `model_ms` (time in the model's replies), `check_ms` (PartForge's
+  checks) and the whole loop's `ms`, with the attempts and the verdict. A setting that answers
+  sooner but fails more often shows up as more attempts and a longer total.
 
 ## What comes back
 
