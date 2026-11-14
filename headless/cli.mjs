@@ -17,6 +17,9 @@
 //   partforge design "…" --models gemini:gemini-3.6-flash,groq:openai/gpt-oss-120b   (same prompt, several models, compared)
 //   partforge design "…" --models anthropic:claude-sonnet-5,anthropic:claude-sonnet-5@medium,anthropic:claude-haiku-5-5 --grade flight --human
 //                     (ANTHROPIC_API_KEY; model@low|medium|high or --effort sets Claude's thinking effort; --search off drops web search)
+//   partforge speed-bench --grade flight --models anthropic:claude-sonnet-5,anthropic:claude-sonnet-5@medium,anthropic:claude-haiku-5-5
+//                     [--cases f-centering,f-retainer] [--repeats 2] [--out results.json] [--human]
+//                     (the app's bench prompts through each setting, interleaved: pass rate and seconds per finished design)
 //     keys come from OPENAI_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, MISTRAL_API_KEY, OPENROUTER_API_KEY,
 //     COHERE_API_KEY, ZAI_API_KEY, NVIDIA_API_KEY, HF_TOKEN, OLLAMA_API_KEY, LLM7_TOKEN; never printed
 //   --human: the summary line, the failures and the view link instead of JSON
@@ -36,6 +39,11 @@ const endpoint = flag('--endpoint'), base = flag('--base'), key = flag('--key'),
 const all = bool('--all'), noDesign = bool('--no-design');
 const models = flag('--models'), retries = flag('--retries'), outFile = flag('--out'), effortFlag = flag('--effort'), searchFlag = flag('--search');
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const casesFlag = flag('--cases'), repeatsFlag = flag('--repeats');
+// endpoint:model[@effort], comma-separated, as --models takes them
+const parseTargets = (list) => list.split(',').map(t => { const [ep, ...m] = t.split(':'); let mdl = m.join(':'), eff;
+  const at = mdl.match(/@(low|medium|high|xhigh|max)$/); if(at){ eff = at[1]; mdl = mdl.slice(0, -at[0].length); }
+  return { endpoint: ep, model: mdl, effort: eff, label: t }; });
 const mode = flag('--mode'), height = flag('--height'), units = flag('--units'), layer = flag('--layer');
 const [cmd, arg] = argv;
 const read = (p) => p === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(p, 'utf8');
@@ -55,9 +63,7 @@ try {
       if(!prompt) usage();
       if(effortFlag && !EFFORTS.includes(effortFlag)) usage();
       // model@effort sets that run's effort, so one command compares efforts side by side
-      const targets = models ? models.split(',').map(t => { const [ep, ...m] = t.split(':'); let mdl = m.join(':'), eff;
-        const at = mdl.match(/@(low|medium|high|xhigh|max)$/); if(at){ eff = at[1]; mdl = mdl.slice(0, -at[0].length); }
-        return { endpoint: ep, model: mdl, effort: eff }; }) : [{ endpoint, base, key, model }];
+      const targets = models ? parseTargets(models) : [{ endpoint, base, key, model }];
       const runs = [];
       for(const t of targets){
         const conn = llm.resolve(t);
@@ -75,6 +81,27 @@ try {
         for(const r of env.value) process.stdout.write(`${String(r.endpoint || '').padEnd(12)} ${String(r.model || '').slice(0, 36).padEnd(36)} ${String(r.verdict).padEnd(8)} attempts ${r.attempts ?? '—'}  fails ${r.fails ?? '—'}  out-tokens ${r.tokens_out ?? '—'}  effort ${r.effort ?? '—'}  model ${r.model_ms != null ? (r.model_ms / 1000).toFixed(1) + ' s' : '—'}  checks ${r.check_ms != null ? (r.check_ms / 1000).toFixed(1) + ' s' : '—'}  total ${r.ms != null ? (r.ms / 1000).toFixed(1) + ' s' : '—'}\n`);
       }
       if(outFile && best) process.stderr.write(`wrote ${outFile}\n`);
+      break;
+    }
+    case 'speed-bench': {
+      const llm = await import('./llm.mjs');
+      if(!models) usage();
+      const configs = [], refused = [];
+      for(const t of parseTargets(models)){
+        const conn = llm.resolve({ ...t, base: base || undefined, key: key ?? undefined });   // --base/--key apply to every setting
+        if(conn.error) refused.push(`${t.label}: ${conn.error}`); else configs.push({ conn, effort: t.effort || effortFlag || undefined, label: t.label });
+      }
+      if(refused.length){ env = { ok: false, tool: 'speed-bench', value: null, refusal: { code: 'invalid_input', reason: refused.join('; '), what_would_help: 'set the key variable it names, or pass --key' }, summary: refused.join('; ') }; break; }
+      const r = await llm.speedBench(configs, { grade: grade || 'flight', cases: casesFlag ? casesFlag.split(',') : undefined, repeats: repeatsFlag ? +repeatsFlag : 1, search: searchFlag !== 'off',
+        onRun: row => { if(human) process.stderr.write(`  ${row.case.padEnd(14)} ${row.config.slice(0, 44).padEnd(44)} ${String(row.verdict).padEnd(5)} attempt${row.attempts > 1 ? 's' : ' '} ${row.attempts}  ${(row.ms / 1000).toFixed(1)} s${row.api_error ? '  API error: ' + row.api_error.slice(0, 80) : ''}\n`);
+          if(outFile) fs.appendFileSync(outFile + '.rows.jsonl', JSON.stringify(row) + '\n'); } });
+      if(outFile) fs.writeFileSync(outFile, JSON.stringify(r, null, 1));
+      env = { ok: true, tool: 'speed-bench', value: r, summary: r.summary.map(s => `${s.config}: ${s.pass}/${s.designs - s.api_errors} pass (${s.first_try} first try), p50 ${s.p50_s?.toFixed(1)} s, p90 ${s.p90_s?.toFixed(1)} s`).join('\n') };
+      if(human){
+        process.stdout.write(`${'setting'.padEnd(46)} pass  first-try  p50 s   p90 s   model s  out-tokens  attempts\n`);
+        for(const s of r.summary) process.stdout.write(`${s.config.slice(0, 45).padEnd(46)} ${`${s.pass}/${s.designs - s.api_errors}`.padEnd(5)} ${String(s.first_try).padEnd(10)} ${(s.p50_s ?? NaN).toFixed(1).padStart(5)}  ${(s.p90_s ?? NaN).toFixed(1).padStart(6)}  ${(s.model_s_mean ?? NaN).toFixed(1).padStart(7)}  ${String(s.tokens_out_mean ?? '—').padStart(10)}  ${(s.attempts_mean ?? NaN).toFixed(2)}${s.api_errors ? `   (${s.api_errors} API error${s.api_errors > 1 ? 's' : ''})` : ''}\n`);
+        process.stdout.write(`${r.cases.length} prompt(s) × ${r.repeats} repeat(s), ${r.grade} grade. Quality is the gate's pass rate; seconds are per finished design, retries included.\n`);
+      }
       break;
     }
     case 'provider-check': {

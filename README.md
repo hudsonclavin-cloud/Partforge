@@ -590,7 +590,17 @@ These are now settings and a measurement tool, not new defaults:
       ANTHROPIC_API_KEY=… node headless/cli.mjs design "a 6 in centering ring for a 54 mm motor" --grade flight --human \
         --models anthropic:claude-sonnet-5,anthropic:claude-sonnet-5@medium,anthropic:claude-sonnet-5-5,anthropic:claude-haiku-5-5
 
-The defaults stay as they were until that comparison has been run on the bench prompts.
+The defaults stay as they were until that comparison has been run on the bench prompts. That
+comparison is one command. It runs the app's twelve flight bench prompts through each setting,
+interleaved prompt by prompt, and prints each setting's pass rate (overall and first try) beside
+its typical and slow-tail seconds per finished design, retries included:
+
+    ANTHROPIC_API_KEY=… node headless/cli.mjs speed-bench --grade flight --human --out speed.json \
+      --models anthropic:claude-sonnet-5,anthropic:claude-sonnet-5@high,anthropic:claude-sonnet-5@medium,anthropic:claude-sonnet-5@low,anthropic:claude-sonnet-5-5,anthropic:claude-sonnet-5-5@medium,anthropic:claude-haiku-5-5
+
+`claude-sonnet-5` and `claude-sonnet-5@high` behave identically (high is Sonnet 5's default), so the
+gap between those two rows is the run-to-run noise. Any difference smaller than that is noise, not
+a finding.
 
 **🧩 Parts** colours each declared part exactly as the checker saw it; the chips in
 the report's Spec check row use the same colours.
@@ -726,7 +736,7 @@ mill certificate; the process capabilities are vendor design-guide numbers. The 
 `tests/` extract the engineering, measurement and declaration modules straight out of
 `index.html` and check them against analytic solids, the 1976 Standard Atmosphere, a published
 flutter worked example, meshes the real engine produced, and the tier and provenance rules
-(`node tests/run.mjs`, 746 assertions plus 23 `node:test` checks on the local proxy, the Cloudflare Worker, the provider error text, the render path and the Engine Design Study page; no dependencies — plus 54 checks on the headless package once `headless/` is npm-installed, among them parity with the browser on the ten reference parts, and the Engine Design Study page rendered in Chromium when Playwright is installed). Two files a real generation produced
+(`node tests/run.mjs`, 746 assertions plus 23 `node:test` checks on the local proxy, the Cloudflare Worker, the provider error text, the render path and the Engine Design Study page; no dependencies — plus 56 checks on the headless package once `headless/` is npm-installed, among them parity with the browser on the ten reference parts, and the Engine Design Study page rendered in Chromium when Playwright is installed). Two files a real generation produced
 during the first dry run live in `tests/dryrun/` with the failures each must earn — the checks
 are tested against what a model actually writes, not only against templates written to pass.
 

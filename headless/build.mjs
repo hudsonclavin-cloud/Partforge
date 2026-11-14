@@ -37,6 +37,8 @@ export const ROOTS = [
   'dxfProfile', 'dxfToScad',
   // what the designer model is told, and the exemplars it is shown
   'SYSTEM_PROMPT', 'flightSystemPrompt', 'TEMPLATES', 'TEMPLATES_FLIGHT',
+  // the fixed bench prompts (?bench=1), so a model or setting can be compared on the app's own cases
+  'BENCH', 'BENCH_FLIGHT',
   // configuration the checks read
   'settings', 'isFlight', 'flightMat', 'flightProc', 'fnFor',
   // what a result is reported as: the app's own JSON report, its text checklist, the part's name

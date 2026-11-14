@@ -25,7 +25,7 @@ one `Gen N:` line per iteration) is the history; this is the state.
 | The ten chat eval answers are what the tools return today | `headless/test/eval-truth.test.mjs` | `node tests/run.mjs` |
 | The engine renders with OpenSCAD's Manifold kernel and falls back to CGAL only for what Manifold cannot render. On the twenty reference parts that is 45× faster (274 s to 6.1 s for the full gate), with every volume, size, measured dimension (101 compared), verdict and failure message unchanged | `tests/engine-backend.test.mjs` (the app and headless render through the same function; the fallback rules, against a scripted engine and the real one); the CGAL-vs-Manifold comparison is recorded under Gen 38 | `node tests/run.mjs` |
 | A joint whose parts only touch reads as a touch under either kernel: not a join in hobby grade, one monolith in flight grade; a gap is a gap | `solidsTouch`, 12 assertions in `tests/flight-cmm.test.mjs`; end to end in `headless/test/api.test.mjs` | `node tests/run.mjs` |
-| The thinking-effort setting sends nothing at its default (the model's own effort, as before), sends `output_config.effort` when chosen, and only to Claude models that take it. Every model call is timed, and the session's wait is shown. The headless design loop drives Claude through the app's own request and reports model and check time apart | `tests/harness/model-speed.mjs` (12 checks; 3 planted regressions each fail by name); 5 Anthropic mock-server checks in `headless/test/llm.test.mjs` | `cd tests/harness && node model-speed.mjs`; `node tests/run.mjs` |
+| The thinking-effort setting sends nothing at its default (the model's own effort, as before), sends `output_config.effort` when chosen, and only to Claude models that take it. Every model call is timed, and the session's wait is shown. The headless design loop drives Claude through the app's own request and reports model and check time apart | `tests/harness/model-speed.mjs` (12 checks; 3 planted regressions each fail by name); 7 Anthropic mock-server checks in `headless/test/llm.test.mjs` (2 of them speed-bench) | `cd tests/harness && node model-speed.mjs`; `node tests/run.mjs` |
 | A flight share link opens as checked: a fresh browser switches to flight grade and measures on arrival; old links open as before | `tests/harness/share-link.mjs`, real Chromium | `tests/harness/README.md` |
 | A declared safety factor can name a document, revision and clause instead of a number the tool invented | `design_factors_nasa` rows quote the requirement sentence they were read from; 25 assertions | `node tests/run.mjs` |
 | A DXF the user drew becomes a solid, with every coordinate read rather than inferred, and refusals that name what is wrong and where | 55 assertions against 13 fixtures written by `ezdxf`, not by hand | `node tests/run.mjs` |
@@ -325,6 +325,11 @@ one `Gen N:` line per iteration) is the history; this is the state.
     - `headless/cli.mjs design` drives Claude through the app's own Anthropic request (key in
       `ANTHROPIC_API_KEY`), with `model@effort`, `--effort` and `--search off`. Each run reports
       model time and check time apart, with attempts and verdict.
+    - `headless/cli.mjs speed-bench` runs the app's bench prompts (extracted unedited) through
+      several settings, interleaved, and reports each one's pass rate beside its seconds per
+      finished design. `claude-sonnet-5` and `claude-sonnet-5@high` behave identically, so their
+      gap measures run-to-run noise. Owner's limits (2026-11-14): no extra cost per design; a
+      quality drop is allowed if shown, and the owner picks.
   - **Not measured:**
     - No billed call has run. This sandbox has no Anthropic key, and nothing billed runs without
       the owner's yes.
@@ -378,7 +383,7 @@ persistence paths survive a reload beyond the "Welcome back" slot.
 
 ## How to pick this up
 
-    node tests/run.mjs                      # 746 assertions + 23 node:test + 54 headless checks + the rendered study page; ~13 s; must be green before any commit
+    node tests/run.mjs                      # 746 assertions + 23 node:test + 56 headless checks + the rendered study page; ~13 s; must be green before any commit
     cd headless && npm install              # once; then `node build.mjs` after any index.html change the drift guard flags
     cd headless && npm run test:parity      # headless vs browser verdicts + eval answers on their own (~6 s; also in run.mjs)
     node tools/db/embed.mjs                 # after editing data/tables/*.json

@@ -205,3 +205,42 @@ test('Claude: an overloaded answer (529) is retried, and the call then succeeds'
   assert.match(r.text, /openscad/);
   assert.equal(r.tokens_out, 200);
 });
+
+// speed-bench: the app's bench prompts through each setting, interleaved, with pass rate and time
+test('speed-bench: each setting meets the same prompts, interleaved, and is scored on pass rate and attempts', { timeout: 240000 }, async () => {
+  const before = messagesCalls().length;
+  const cases = (await import('../partforge.mjs')).core.BENCH.slice(0, 2).map(c => c.id);
+  const configs = [
+    { conn: llm.resolve({ endpoint: 'anthropic', base: anthropicBase, key: 'k', model: 'claude-sonnet-5-fixer' }), label: 'fixer' },
+    { conn: llm.resolve({ endpoint: 'anthropic', base: anthropicBase, key: 'k', model: 'claude-haiku-5-5' }), effort: 'low', label: 'haiku@low' },
+  ];
+  const r = await llm.speedBench(configs, { grade: 'hobby', cases, repeats: 1, search: false });
+  assert.deepEqual(r.rows.map(x => [x.case, x.config]), [[cases[0], 'fixer'], [cases[0], 'haiku@low'], [cases[1], 'fixer'], [cases[1], 'haiku@low']], 'interleaved prompt by prompt');
+  const [fixer, haiku] = r.summary;
+  assert.deepEqual([fixer.pass, fixer.first_try, fixer.attempts_mean], [2, 0, 2], 'a setting that needs a retry every time shows it');
+  assert.deepEqual([haiku.pass, haiku.first_try, haiku.attempts_mean], [2, 2, 1]);
+  assert.ok(fixer.p50_s >= 0 && fixer.p90_s >= fixer.p50_s);
+  const haikuCalls = messagesCalls().slice(before).filter(c => c.body.model === 'claude-haiku-5-5');
+  assert.ok(haikuCalls.length === 2 && haikuCalls.every(c => c.body.output_config && c.body.output_config.effort === 'low'), 'each setting keeps its own effort');
+});
+
+test('speed-bench from the CLI: the JSON envelope, and a refusal names the missing key', { timeout: 120000 }, async () => {
+  // spawned asynchronously: the mock server lives in this process, and a blocking spawn would
+  // leave it unable to answer, so every call would time out
+  const { spawn } = await import('node:child_process');
+  const run = (args, env) => new Promise(resolve => { const p = spawn(process.execPath, args, { env }); let out = '', err = '';
+    p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d); p.on('close', status => resolve({ status, stdout: out, stderr: err })); });
+  const cli = new URL('../cli.mjs', import.meta.url).pathname;
+  const env = { ...process.env };
+  const ok = await run([cli, 'speed-bench', '--grade', 'hobby', '--cases', (await import('../partforge.mjs')).core.BENCH[0].id,
+    '--models', 'anthropic:claude-haiku-5-5,anthropic:claude-haiku-5-5@low', '--base', anthropicBase, '--key', 'k', '--search', 'off'], env);
+  assert.equal(ok.status, 0, ok.stderr);
+  const out = JSON.parse(ok.stdout);
+  assert.equal(out.tool, 'speed-bench');
+  assert.deepEqual(out.value.configs, ['anthropic:claude-haiku-5-5', 'anthropic:claude-haiku-5-5@low']);
+  assert.deepEqual(out.value.summary.map(s => [s.designs, s.api_errors, s.pass]), [[1, 0, 1], [1, 0, 1]], 'both settings reached the model and passed');
+  const noKey = { ...env }; delete noKey.ANTHROPIC_API_KEY;
+  const refused = await run([cli, 'speed-bench', '--models', 'anthropic:claude-sonnet-5'], noKey);
+  assert.equal(refused.status, 2);
+  assert.match(JSON.parse(refused.stdout).refusal.reason, /ANTHROPIC_API_KEY/);
+});

@@ -211,3 +211,37 @@ export async function design(conn, prompt, { grade = 'hobby', maxRetries, onAtte
     view_url: best ? best.env.view_url : undefined, ms,
   };
 }
+
+// ---------------------------------------------------------------------------------------------
+// speedBench: which setting designs faster, and at what pass rate. Every bench prompt of the grade
+// (the app's own ?bench=1 cases, extracted unedited) goes through design() once per configuration,
+// interleaved prompt by prompt so each configuration meets the same prompts at about the same time
+// of day, `repeats` times over. A setting that answers sooner but fails more often shows up as more
+// attempts and a longer time per design, which is the number that matters.
+// configs: [{ conn, effort, label }]. onRun(row) sees each design as it finishes.
+// ---------------------------------------------------------------------------------------------
+const pct = (xs, p) => { if(!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)]; };
+export async function speedBench(configs, { grade = 'flight', cases, repeats = 1, search = true, onRun } = {}){
+  const all = grade === 'flight' ? core.BENCH_FLIGHT : core.BENCH;
+  const set = cases && cases.length ? all.filter(c => cases.includes(c.id)) : all;
+  const rows = [];
+  for(let rep = 1; rep <= repeats; rep++) for(const c of set) for(const cfg of configs){
+    const r = await design(cfg.conn, c.p, { grade, effort: cfg.effort, search });
+    const v = r.value;
+    const row = { rep, case: c.id, config: cfg.label, verdict: v.verdict, attempts: v.attempts.length, first_try: v.chosen === 1 && v.verdict === 'pass',
+      ms: r.ms, model_ms: v.model_ms, check_ms: v.check_ms, tokens_out: v.tokens_out,
+      api_error: v.attempts.some(a => a.verdict === 'api_error') ? v.attempts.find(a => a.verdict === 'api_error').error : undefined };
+    rows.push(row); onRun && onRun(row);
+  }
+  const summary = configs.map(cfg => {
+    const mine = rows.filter(r => r.config === cfg.label), ok = mine.filter(r => !r.api_error);
+    const secs = ok.map(r => r.ms / 1000);
+    return { config: cfg.label, designs: mine.length, api_errors: mine.length - ok.length,
+      pass: ok.filter(r => r.verdict === 'pass').length, first_try: ok.filter(r => r.first_try).length,
+      p50_s: pct(secs, 0.5), p90_s: pct(secs, 0.9),
+      model_s_mean: ok.length ? ok.reduce((a, r) => a + r.model_ms, 0) / ok.length / 1000 : null,
+      tokens_out_mean: ok.length ? Math.round(ok.reduce((a, r) => a + r.tokens_out, 0) / ok.length) : null,
+      attempts_mean: ok.length ? ok.reduce((a, r) => a + r.attempts, 0) / ok.length : null };
+  });
+  return { grade, cases: set.map(c => c.id), repeats, configs: configs.map(c => c.label), rows, summary };
+}

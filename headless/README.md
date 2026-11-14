@@ -81,6 +81,17 @@ which free tier can actually design parts, or which setting is actually faster:
   checks) and the whole loop's `ms`, with the attempts and the verdict. A setting that answers
   sooner but fails more often shows up as more attempts and a longer total.
 
+    node cli.mjs speed-bench --grade flight --models anthropic:claude-sonnet-5,anthropic:claude-sonnet-5@medium,anthropic:claude-haiku-5-5 --human --out speed.json
+
+`speed-bench` takes the app's own bench prompts (`BENCH_FLIGHT`, or `BENCH` with `--grade hobby`,
+extracted unedited) and runs each one through every setting. It works like this:
+- **Interleaved:** prompt by prompt, so the settings meet the same prompts at about the same time.
+- **`--repeats N`** runs the whole set N times; `--cases a,b` limits it to some prompts.
+- **Per setting:** the pass rate, overall and first try; seconds per finished design at the median
+  and the slowest 1 in 10; model time; output tokens; and attempts.
+- **Output:** `--out` writes the result, plus every design as it finishes to `<out>.rows.jsonl`, so
+  a long run that stops partway still leaves its data.
+
 ## What comes back
 
 Every call returns one envelope:
