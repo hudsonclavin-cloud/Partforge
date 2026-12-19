@@ -305,6 +305,48 @@ one `Gen N:` line per iteration) is the history; this is the state.
     simple part's wall-clock (61 of 70 s for the hobby plate), so the kernel change shortens
     complex flight parts far more than simple ones.
 
+- **Gen 39** — the Z.ai (GLM) endpoint, corrected against the provider's own current docs.
+  - **The request:** make the GLM model family (5.1 down through 3) connectable through
+    PartForge. The `zai` endpoint (Gen 34) already existed — base URL, key handling, keyless
+    detection, the headless `ZAI_API_KEY`/`ZHIPU_API_KEY` env lookup — but its one example model
+    (`glm-4.7-flash`) and its note ("GLM flash models are free") were never checked against a
+    live source, and the "down through 3" part of the request turned out to be wrong.
+  - **What was actually checked, live, 2026-12-19:** `docs.z.ai`'s own chat-completions reference
+    and pricing page. The served model enum is `glm-5.4` (default), the `glm-5.3` family,
+    `glm-5.2`, `glm-5.1`, `glm-5`, `glm-4.7`, `glm-4.6` — the pricing page adds `glm-4.7-flashx`,
+    the `glm-4.5` family, `glm-4-32b-0414-128k`, and the vision `glm-4.6v`/`glm-4.5v` family.
+    **GLM-3 is in neither page** — Z.ai has retired it; the oldest model this endpoint still
+    serves is in the GLM-4 line, not GLM-3. Two text models are fully free, not just "flash
+    models" generically: `glm-4.7-flash` and `glm-4.5-flash` (plus the vision `glm-4.6v-flash`);
+    GLM-5.1 and the rest bill per token (their *cached* input is "limited-time free", not the
+    model itself). `index.html`'s `zai` entry (`ENDPOINTS.zai`) now says this instead of the
+    old, unverified "GLM flash models are free" line.
+  - **Request/response shape:** `docs.z.ai`'s example body is `{model, messages, temperature,
+    stream}` and its response is `choices[0].message.content` with a classic `usage` block —
+    close enough to OpenAI's chat-completions shape that PartForge's existing `openai` provider
+    body (classic `max_tokens` + `system` role; GLM ids don't match `OPENAI_REASONING_MODEL`) and
+    its `parse()`/`usage()` already fit with no code change. The one real difference: Z.ai's own
+    documented *general* error shape is a bare `{code, message}` object, no `"error"` wrapper —
+    different from the `{error:{message}}` shape OpenAI and Google use. `errorDetail()`'s
+    existing `o.message` fallback (added for a different provider, Gen 30) already reads this
+    shape; a new test (`tests/provider-auth.test.mjs`) pins it to Z.ai's exact field names and
+    to the 401 body this endpoint actually returns (`{"error":{"code":"1001","message":"..."}}`,
+    confirmed live against `api.z.ai` with no key).
+  - **Live-tested for reachability, not for a design:** this session's network was moved to a
+    dedicated `Partforge` cloud environment with `api.z.ai`, `openrouter.ai`, `docs.z.ai` and
+    `open.bigmodel.cn` allowed, and a real unauthenticated request to `api.z.ai` confirmed the
+    host, the path and the 401 body above. A `request_credential` call for a Z.ai key was
+    declined, so no live GLM design run happened this session — `node headless/cli.mjs
+    provider-check --endpoint zai --human` without a key correctly refuses with "no key for
+    zai: set ZAI_API_KEY" rather than guessing. The next live-testing session with a real Z.ai
+    key can run the same provider-check / design loop already built for Gemini (Gen 35/36).
+  - **Tests:** two new `node:test` checks in `tests/provider-auth.test.mjs` — the endpoint's
+    `example` model is one Z.ai's own docs actually list, and its note mentions both the real
+    free models and the GLM-3 retirement; and the bare-`{code,message}` error shape. `node
+    build.mjs --check` confirms the headless extraction still matches. `node tests/run.mjs`:
+    746 assertions, 25 `node:test` checks, 49 headless checks, the rendered study page — all
+    green.
+
 ## Open, with numbers
 
 1. **The SPEC part batch re-renders the part.** For containment and joint checks the SPEC
@@ -349,7 +391,7 @@ persistence paths survive a reload beyond the "Welcome back" slot.
 
 ## How to pick this up
 
-    node tests/run.mjs                      # 746 assertions + 23 node:test + 49 headless checks + the rendered study page; ~13 s; must be green before any commit
+    node tests/run.mjs                      # 746 assertions + 25 node:test + 49 headless checks + the rendered study page; ~13 s; must be green before any commit
     cd headless && npm install              # once; then `node build.mjs` after any index.html change the drift guard flags
     cd headless && npm run test:parity      # headless vs browser verdicts + eval answers on their own (~6 s; also in run.mjs)
     node tools/db/embed.mjs                 # after editing data/tables/*.json

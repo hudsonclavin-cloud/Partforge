@@ -22,13 +22,14 @@ under **Connection**.
 | A6 | Save, then Generate *"a 40 x 40 x 5 mm spacer plate with a 6.6 mm hole in the middle"* in **hobby** grade | a plate renders and the checks pass | 429: rate limit, wait a minute · "no code in the reply": that model doesn't follow the format; try another |
 | A7 | Switch to **flight** grade, load the **Centering ring** template, then **Refine**: *"same ring, but for a 54 mm motor"* | a part with a FLIGHT declaration; the gate may retry | many retries and still failing: the model is too weak for flight grade, which is useful to know |
 | A8 | Pick **Kilo Code gateway** (no key), Test, Generate the A6 prompt | works with no key | CORS: use B instead; Kilo's free pool also changes often |
+| A9 | Pick **Z.ai (Zhipu)**, Test with a Z.ai key | models list includes `glm-4.7-flash` ... `glm-5.4` | there is no GLM-3 model to pick — Z.ai retired it (checked at docs.z.ai, 2026-12-19); the oldest it still serves is GLM-4 |
 
 ## B. The provider check, on your machine
 
 You need Node 18+ and a copy of this repo.
 
     cd headless && npm install
-    export GEMINI_API_KEY=AIza...  GROQ_API_KEY=gsk_...  OPENAI_API_KEY=sk-proj-...   # any you have
+    export GEMINI_API_KEY=AIza...  GROQ_API_KEY=gsk_...  OPENAI_API_KEY=sk-proj-...  ZAI_API_KEY=...   # any you have
     node cli.mjs provider-check --all --human
 
 For each endpoint it:

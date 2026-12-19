@@ -424,6 +424,9 @@ The terms change, and Settings shows each endpoint's note before you use it. As 
 - Do not send confidential designs to those.
 - OVH's keyless tier allows 2 requests a minute per model. A generation with retries can exceed
   that; a 429 there means "wait a minute".
+- Z.ai serves GLM-4.6 through GLM-5.4; checked against its own docs (`docs.z.ai`, 2026-12-19),
+  GLM-3 has been retired and is not an id this endpoint will accept. `glm-4.7-flash` and
+  `glm-4.5-flash` are fully free; every other model, including GLM-5.1, bills per token.
 
 **When an endpoint blocks browsers**, the local proxy reaches it from your machine instead:
 

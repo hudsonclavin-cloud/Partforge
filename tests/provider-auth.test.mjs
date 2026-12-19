@@ -97,3 +97,30 @@ test('error bodies in every shape a provider sends are read, and Google ids comp
   assert.equal(ctx.out.kept, 'openai/gpt-oss-120b');
   assert.match(ctx.out.empty404, /Model id is not one it serves/, 'a bare 404 still says what to do');
 });
+
+// Z.ai (Zhipu) GLM models. Checked live against docs.z.ai's own chat-completions reference and
+// pricing page, 2026-12-19: the served model enum is glm-5.4 (default), glm-5.3 family, glm-5.2,
+// glm-5.1, glm-5, glm-4.7, glm-4.6 — plus glm-4.5 family and glm-4.7-flash/glm-4.5-flash on the
+// pricing page. GLM-3 appears in neither: Z.ai has retired it, so "GLM 5.1 through 3" connects
+// only down to GLM-4 on this endpoint, not GLM-3.
+test('the Z.ai (GLM) endpoint names a model it actually serves and says GLM-3 is retired', () => {
+  const { ENDPOINTS } = table();
+  const zai = ENDPOINTS.zai;
+  assert.ok(zai, 'zai endpoint is in the table');
+  assert.equal(zai.base, 'https://api.z.ai/api/paas/v4');
+  const servedByZai = ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.3-flashx-legal',
+    'glm-5.2', 'glm-5.1', 'glm-5', 'glm-4.7', 'glm-4.7-flash', 'glm-4.6', 'glm-4.5', 'glm-4.5-flash'];
+  assert.ok(servedByZai.includes(zai.example), `${zai.example} is one of the ids Z.ai\u2019s own docs list`);
+  assert.match(zai.note, /GLM-3.*retired|retired.*GLM-3/i, 'the note says GLM-3 is gone, not just that flash models are free');
+  assert.match(zai.note, /glm-4\.7-flash/, 'the note names a model that is actually free, not just "flash models"');
+});
+
+// Z.ai's general error schema (docs.z.ai/api-reference) is a bare {code, message} object with
+// no "error" wrapper — different from the {error:{message}} shape OpenAI and the auth failure
+// path above use. errorDetail's `o.message` fallback (already exercised by the `plain` case
+// above) is what reads this one; this test pins it to the exact field name Z.ai documents.
+test('errorDetail reads Z.ai\u2019s bare {code, message} error shape', () => {
+  const ctx = { settings:{ base:'https://api.z.ai/api/paas/v4' }, P:() => ({ url:v => v }), URL };
+  vm.runInNewContext(`${source}; out = errorDetail({ code: 1001, message: 'Authentication parameter not received in Header, unable to authenticate' })`, ctx);
+  assert.equal(ctx.out, 'Authentication parameter not received in Header, unable to authenticate');
+});
