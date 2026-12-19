@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0d1117">
+<meta name="description" content="PartForge Load map: see where the load goes through a plate, bridge or bracket, and which material can be removed for the least loss of stiffness. 2D linear-elastic finite elements and SIMP topology optimization, in the browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1117'/%3E%3Cpath d='M5 24h22M8 24l8-14 8 14M12 17h8' fill='none' stroke='%23e8833a' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>Load map — PartForge</title>
+<!-- A separate page, like the Engine Design Study: it shares the app's colours, and hands a
+     lightened design to the app through the same #c=<base64> link a shared part uses, where the
+     app's own checks judge it. The solver between TOPO-BEGIN and TOPO-END is extracted unedited
+     by tests/run.mjs and held to closed-form answers in tests/load-map.test.mjs. -->
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2129; --border:#2d333b;
+    --text:#e6edf3; --dim:#8b949e; --accent:#e8833a; --accent2:#f0a35e;
+    --good:#3fb950; --warn:#d29922; --bad:#f85149; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --tension:#3f8fdc; --compression:#e5534b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  a{color:var(--accent2)}
+  header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--panel);position:sticky;top:0;z-index:10}
+  header .logo{font-weight:700;font-size:16px;color:var(--text);text-decoration:none}
+  header .logo span{color:var(--accent)}
+  header .spacer{flex:1}
+  .btn{background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-block}
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#111;font-weight:600}
+  .btn:disabled{opacity:.5;cursor:default}
+  .btn.small{padding:4px 10px;font-size:12px;border-radius:6px}
+  @media(pointer:coarse){.btn,.btn.small{min-height:44px;padding:12px 14px}header .logo{display:inline-flex;align-items:center;min-height:44px}}
+  main{max-width:1120px;margin:0 auto;padding:20px 16px 48px;display:flex;flex-direction:column;gap:16px}
+  h1{font-size:22px;line-height:1.3}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin-bottom:10px}
+  p{margin-bottom:8px;max-width:80ch}
+  .lede{color:var(--dim);font-size:15px}
+  .card{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:16px}
+  .dim{color:var(--dim)} .small{font-size:12.5px}
+  #scope{border:1px solid rgba(210,153,34,.55);background:rgba(210,153,34,.10);border-radius:10px;padding:12px 16px}
+  #scope strong{color:var(--warn)}
+  .controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 14px}
+  .controls label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--dim)}
+  .controls input,.controls select{background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:7px 8px;font:13px var(--mono);min-height:36px;width:100%}
+  @media(pointer:coarse){.controls input,.controls select{min-height:44px}}
+  .controls input[type=range]{padding:0}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+  .views{display:grid;grid-template-columns:1fr;gap:16px}
+  @media(min-width:900px){.views{grid-template-columns:1fr 1fr}}
+  canvas{width:100%;height:auto;display:block;background:#0a0d12;border:1px solid var(--border);border-radius:8px;image-rendering:pixelated}
+  .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--dim);margin-top:6px}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{color:var(--dim);font-weight:600}
+  td.num{font-family:var(--mono);white-space:nowrap}
+  .table-wrap{overflow-x:auto}
+  .good{color:var(--good)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  #status{font:12.5px var(--mono);color:var(--dim);min-height:1.4em}
+  #verdict p{max-width:none}
+  ul{padding-left:20px} li{margin-bottom:5px;max-width:80ch}
+</style>
+</head>
+<body>
+<header>
+  <a class="logo" href="index.html">Part<span>Forge</span></a>
+  <span class="dim small">Load map</span>
+  <span class="spacer"></span>
+  <a class="btn small" href="index.html">← Back to the app</a>
+</header>
+<main>
+  <section>
+    <h1>Where the load goes, and what you can take away</h1>
+    <p class="lede">Pick a structure — a bridge, a shelf bracket, a beam — and its load. The map shows how force travels through a solid slab of material. Then PartForge removes the material that carries the least, keeping the amount you choose, and measures what the lighter shape gives up.</p>
+  </section>
+
+  <section id="scope">
+    <p><strong>A screening tool, not a structural sign-off.</strong> Two-dimensional, linear-elastic, one static load case. It does not check <b>buckling</b> (the slender compression members an optimizer produces are exactly what buckles first), fatigue, joints, welds, dynamic or moving loads, or load combinations a code would require. A real bridge is designed to a code by a licensed engineer. Use this to see load paths and to start a shape, then check the shape properly.</p>
+  </section>
+
+  <section class="card">
+    <h2>The problem</h2>
+    <div class="controls">
+      <label>Structure
+        <select id="preset">
+          <option value="bridge_top">Bridge — deck on top, supported at both ends</option>
+          <option value="bridge_bottom">Bridge — deck below, supported at both ends</option>
+          <option value="cantilever">Bracket — wall on the left, load at the tip</option>
+          <option value="mbb">Beam — centre load, simply supported (half shown)</option>
+        </select>
+      </label>
+      <label>Span, mm <input id="span" type="number" min="10" step="10" value="1200"></label>
+      <label>Depth, mm <input id="depth" type="number" min="5" step="5" value="400"></label>
+      <label>Thickness (out of the page), mm <input id="thick" type="number" min="0.5" step="0.5" value="10"></label>
+      <label>Total load, N <input id="load" type="number" min="1" step="100" value="20000"></label>
+      <label>Material
+        <select id="material"></select>
+      </label>
+      <label>Keep this much material: <output id="vfOut">35%</output>
+        <input id="volfrac" type="range" min="15" max="80" step="5" value="35">
+      </label>
+      <label>Resolution
+        <select id="res">
+          <option value="20">Coarse (fast)</option>
+          <option value="28" selected>Medium</option>
+          <option value="40">Fine (slow)</option>
+        </select>
+      </label>
+      <label>Self-weight
+        <select id="gravity">
+          <option value="off">Ignore the structure's own weight</option>
+          <option value="on">Include it (matters for long spans)</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <button class="btn" id="mapBtn">1 · Map the load</button>
+      <button class="btn primary" id="optBtn">2 · Remove material</button>
+      <button class="btn" id="stopBtn" disabled>Stop</button>
+      <button class="btn" id="openBtn" disabled title="Opens the lightened shape in PartForge, as a plate of the thickness above, where the app's own checks measure it">3 · Open the shape in PartForge ↗</button>
+    </div>
+    <div id="status" aria-live="polite"></div>
+  </section>
+
+  <section class="views">
+    <div class="card">
+      <h2>Solid slab: where the load goes</h2>
+      <canvas id="solidCv" width="480" height="160" aria-label="Stress map of the solid slab"></canvas>
+      <div class="legend">
+        <span><span class="sw" style="background:#1e2a3a"></span>lightly stressed</span>
+        <span><span class="sw" style="background:#f0a35e"></span>highly stressed</span>
+        <span><span class="sw" style="background:var(--tension)"></span>tension</span>
+        <span><span class="sw" style="background:var(--compression)"></span>compression</span>
+        <span>▲ support · ↓ load</span>
+      </div>
+      <p class="small dim" style="margin-top:6px">Brightness is the von Mises stress; the short strokes show the main stress direction in each region, blue pulling and red pushing. Follow the strokes and you are following the load.</p>
+    </div>
+    <div class="card">
+      <h2>Lightened: material that stays</h2>
+      <canvas id="optCv" width="480" height="160" aria-label="Optimized material layout"></canvas>
+      <div class="legend">
+        <span><span class="sw" style="background:var(--tension)"></span>member in tension (a tie)</span>
+        <span><span class="sw" style="background:var(--compression)"></span>member in compression (a strut, can buckle)</span>
+        <span><span class="sw" style="background:#9aa4b2"></span>fixed deck</span>
+      </div>
+      <p class="small dim" style="margin-top:6px">SIMP topology optimization: the stiffest layout that uses only the material you chose to keep.</p>
+    </div>
+  </section>
+
+  <section class="card" id="verdict">
+    <h2>What removing material did</h2>
+    <div class="table-wrap"><table id="results"><tr><td class="dim">Map the load, then remove material.</td></tr></table></div>
+    <div id="explain" style="margin-top:10px"></div>
+  </section>
+
+  <section class="card">
+    <h2>How this works, and what to trust</h2>
+    <ul class="small">
+      <li><b>The map</b> is a finite-element solution: the slab is divided into square plane-stress elements (bilinear, four nodes) and the stiffness equations are solved exactly, in your browser. On a pulled bar the solution is exact; on a slender cantilever it converges to beam theory as the mesh refines (both are tested).</li>
+      <li><b>Removing material</b> uses SIMP topology optimization in the formulation of Andreassen et al., <i>Efficient topology optimization in MATLAB using 88 lines of code</i>, Struct. Multidisc. Optim. 43 (2011) 1–16, after Sigmund's 99-line code (2001): density penalty 3, a density filter against checkerboards, optimality-criteria updates. It finds the stiffest layout for the material kept, under this one load.</li>
+      <li><b>Can less material be stronger?</b> Under a fixed load, no: in linear elasticity, removing material never makes a structure stiffer (the tests check this). What it buys is stiffness <i>per kilogram</i>. The exception is self-weight: when the structure mostly carries itself — a long span — removing material also removes load, and a lighter shape can deflect less than the solid one. Turn self-weight on to see which case you are in.</li>
+      <li><b>Peak stress</b> is reported away from the load and support pads: a point load on a finite-element mesh makes a stress that grows without limit as the mesh refines, which is a property of the idealization, not of the part.</li>
+      <li><b>Not here:</b> buckling, fatigue, connections, a second load case, a 3D effect. The optimizer will happily make long thin struts that buckle; check every compression member before you build.</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+/* TOPO-BEGIN */
+// ---------------------------------------------------------------------------
+// 2D plane-stress finite elements and SIMP topology optimization.
+// Element: 4-node bilinear square, side h (mm), thickness t (mm), E in MPa, so displacements are
+// in mm, forces in N, compliance in N·mm. Node numbering column-major from the top-left, as in
+// top88 (Andreassen et al. 2011): node(ix, iy) = (nely+1)·ix + iy, iy = 0 on the top edge; y is
+// positive UP in the element, so a downward load is a negative y force.
+// ---------------------------------------------------------------------------
+const TOPO_MATERIALS = {
+  // Values copied from index.html FLIGHT_MATERIALS (tests/load-map.test.mjs holds them equal).
+  '6061-T6':   { name: 'Aluminum 6061-T6', E_GPa: 68.9, nu: 0.33, den: 2.70, sy: 276 },
+  '7075-T6':   { name: 'Aluminum 7075-T6', E_GPa: 71.7, nu: 0.33, den: 2.81, sy: 503 },
+  '304':       { name: 'Stainless 304 (annealed)', E_GPa: 193, nu: 0.29, den: 8.00, sy: 215 },
+  '4130-N':    { name: 'Chromoly 4130, normalized', E_GPa: 205, nu: 0.29, den: 7.85, sy: 435 },
+  'Ti-6Al-4V': { name: 'Titanium Ti-6Al-4V (Grade 5), annealed', E_GPa: 113.8, nu: 0.34, den: 4.43, sy: 880 },
+  'PA12-SLS':  { name: 'PA12 nylon, SLS (EOS PA 2200)', E_GPa: 1.65, nu: 0.40, den: 0.93, sy: 48 },
+};
+
+// Element stiffness for E = 1, unit thickness, any square size (top88, eq. 7 and its listing).
+function topoKE(nu){
+  const k = [1/2 - nu/6, 1/8 + nu/8, -1/4 - nu/12, -1/8 + 3*nu/8, -1/4 + nu/12, -1/8 - nu/8, nu/6, 1/8 - 3*nu/8];
+  const ix = [[0,1,2,3,4,5,6,7],[1,0,7,6,5,4,3,2],[2,7,0,5,6,3,4,1],[3,6,5,0,7,2,1,4],
+              [4,5,6,7,0,1,2,3],[5,4,3,2,1,0,7,6],[6,3,4,1,2,7,0,5],[7,2,1,4,3,6,5,0]];
+  const KE = new Float64Array(64);
+  for(let a = 0; a < 8; a++) for(let b = 0; b < 8; b++) KE[a*8 + b] = k[ix[a][b]] / (1 - nu*nu);
+  return KE;
+}
+
+function topoMesh(nelx, nely, h){
+  const nel = nelx * nely, nn = (nelx + 1) * (nely + 1), ndof = 2 * nn;
+  const node = (ix, iy) => (nely + 1) * ix + iy;
+  const edof = new Int32Array(nel * 8);
+  let bw = 0;
+  for(let ex = 0; ex < nelx; ex++) for(let ey = 0; ey < nely; ey++){
+    const e = ex * nely + ey;
+    const TL = node(ex, ey), BL = node(ex, ey + 1), BR = node(ex + 1, ey + 1), TR = node(ex + 1, ey);
+    const d = [2*BL, 2*BL+1, 2*BR, 2*BR+1, 2*TR, 2*TR+1, 2*TL, 2*TL+1];
+    for(let a = 0; a < 8; a++) edof[e*8 + a] = d[a];
+    bw = Math.max(bw, Math.max(...d) - Math.min(...d));
+  }
+  return { nelx, nely, h, nel, nn, ndof, edof, bw, node };
+}
+
+// Symmetric banded Cholesky, upper storage A[i·(bw+1) + (j−i)], j ≥ i. Fixed dofs become identity rows.
+function topoSolve(mesh, Ee, KE, F, fixed){
+  const { ndof: n, bw, edof, nel } = mesh, w = bw + 1;
+  const A = new Float64Array(n * w);
+  for(let e = 0; e < nel; e++){
+    const s = Ee[e]; if(s === 0) continue;
+    for(let a = 0; a < 8; a++){
+      const i = edof[e*8 + a];
+      for(let b = 0; b < 8; b++){ const j = edof[e*8 + b]; if(j >= i) A[i*w + (j - i)] += s * KE[a*8 + b]; }
+    }
+  }
+  const f = Float64Array.from(F);
+  for(let i = 0; i < n; i++) if(fixed[i]){
+    for(let j = 0; j <= bw && i + j < n; j++) A[i*w + j] = 0;
+    for(let k = Math.max(0, i - bw); k < i; k++) A[k*w + (i - k)] = 0;
+    A[i*w] = 1; f[i] = 0;
+  }
+  for(let i = 0; i < n; i++){
+    const kLo = Math.max(0, i - bw);
+    for(let j = i; j <= Math.min(n - 1, i + bw); j++){
+      let s = A[i*w + (j - i)];
+      for(let k = Math.max(kLo, j - bw); k < i; k++) s -= A[k*w + (i - k)] * A[k*w + (j - k)];
+      if(j === i){ if(!(s > 0)) throw new Error('the structure is not held: it can move without resisting (check the supports)'); A[i*w] = Math.sqrt(s); }
+      else A[i*w + (j - i)] = s / A[i*w];
+    }
+  }
+  const y = new Float64Array(n);
+  for(let i = 0; i < n; i++){ let s = f[i]; for(let k = Math.max(0, i - bw); k < i; k++) s -= A[k*w + (i - k)] * y[k]; y[i] = s / A[i*w]; }
+  const u = new Float64Array(n);
+  for(let i = n - 1; i >= 0; i--){ let s = y[i]; for(let j = i + 1; j <= Math.min(n - 1, i + bw); j++) s -= A[i*w + (j - i)] * u[j]; u[i] = s / A[i*w]; }
+  return u;
+}
+
+/* A load case. preset ∈ bridge_top | bridge_bottom | cantilever | mbb | bar.
+   span_mm × depth_mm domain, resolution = elements through the depth. Loads and supports are
+   spread over a short pad of nodes, because a single-node point load has no finite stress. */
+function topoProblem({ preset, span_mm, depth_mm, load_N, resolution = 28 }){
+  // resolution = elements through the depth. The band of the stiffness matrix, and so the solve
+  // time, depends on the depth count only, and members need several elements across to come out
+  // crisp, so the mesh is sized from the depth and the span follows.
+  const nely = Math.max(2, Math.round(resolution));
+  const h = depth_mm / nely;
+  const nelx = Math.max(4, Math.min(480, Math.round(span_mm / h)));
+  const mesh = topoMesh(nelx, nely, h);
+  const { node, nel, ndof } = mesh;
+  const fixed = new Uint8Array(ndof), F = new Float64Array(ndof), passive = new Uint8Array(nel);
+  const loadNodes = new Set(), supportNodes = new Set();
+  const pad = Math.max(1, Math.round(nelx / 40));
+  const fix = (nd, dx, dy) => { if(dx) fixed[2*nd] = 1; if(dy) fixed[2*nd + 1] = 1; supportNodes.add(nd); };
+  const spread = (nodes, Fx, Fy) => {
+    // consistent nodal loads for a uniform line load: end nodes take half shares
+    const wts = nodes.map((_, i) => (i === 0 || i === nodes.length - 1) && nodes.length > 1 ? 0.5 : 1);
+    const sw = wts.reduce((a, b) => a + b, 0);
+    nodes.forEach((nd, i) => { F[2*nd] += Fx * wts[i] / sw; F[2*nd + 1] += Fy * wts[i] / sw; loadNodes.add(nd); });
+  };
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  const deckRows = Math.max(1, Math.round(nely / 16));
+  if(preset === 'bridge_top' || preset === 'bridge_bottom'){
+    const top = preset === 'bridge_top';
+    for(let ex = 0; ex < nelx; ex++) for(let r = 0; r < deckRows; r++) passive[ex*nely + (top ? r : nely - 1 - r)] = 1;
+    spread(range(0, nelx).map(ix => node(ix, top ? 0 : nely)), 0, -load_N);
+    // Simply supported: both bearing pads hold vertically; ONE node holds horizontally, so the
+    // supports add no clamping and a symmetric load gives a symmetric answer.
+    for(const ix of range(0, pad)) fix(node(ix, nely), 0, 1);
+    for(const ix of range(nelx - pad, nelx)) fix(node(ix, nely), 0, 1);
+    fix(node(0, nely), 1, 1);
+  } else if(preset === 'cantilever'){
+    for(let iy = 0; iy <= nely; iy++) fix(node(0, iy), 1, 1);
+    const mid = Math.round(nely / 2);
+    spread(range(Math.max(0, mid - pad), Math.min(nely, mid + pad)).map(iy => node(nelx, iy)), 0, -load_N);
+  } else if(preset === 'mbb'){
+    // half of a simply supported beam with a centre load: symmetry on the left edge
+    for(let iy = 0; iy <= nely; iy++) fix(node(0, iy), 1, 0);
+    for(const ix of range(nelx - pad, nelx)) fix(node(ix, nely), 0, 1);
+    spread(range(0, pad).map(ix => node(ix, 0)), 0, -load_N / 2);
+  } else if(preset === 'bar'){
+    // a bar pulled along x: rollers on the left edge, one node pinned, uniform traction on the right
+    for(let iy = 0; iy <= nely; iy++) fix(node(0, iy), 1, 0);
+    fix(node(0, nely), 1, 1);
+    spread(range(0, nely).map(iy => node(nelx, iy)), load_N, 0);
+  } else throw new Error('unknown structure ' + preset);
+  return { preset, span_mm, depth_mm, load_N, mesh, fixed, F, passive, loadNodes, supportNodes };
+}
+
+const TOPO_P = 3, TOPO_EMIN = 1e-9;
+function topoStiffness(x, E, p = TOPO_P){ const Ee = new Float64Array(x.length); for(let e = 0; e < x.length; e++) Ee[e] = E * (TOPO_EMIN + (1 - TOPO_EMIN) * Math.pow(x[e], p)); return Ee; }
+
+// Self-weight of a design: each element's weight split equally over its four nodes, downward.
+function topoGravity(prob, x, den_g_cm3, t_mm){
+  const { mesh } = prob, G = new Float64Array(mesh.ndof);
+  const w1 = den_g_cm3 * 1e-6 * mesh.h * mesh.h * t_mm * 9.80665;   // N for a full element
+  for(let e = 0; e < mesh.nel; e++){
+    const we = w1 * x[e];
+    if(!we) continue;
+    for(let a = 1; a < 8; a += 2) G[mesh.edof[e*8 + a]] -= we / 4;
+  }
+  return G;
+}
+
+/* Analyse a design x (0..1 per element): displacements, compliance, element energies. */
+function topoAnalyze(prob, x, { E_MPa, nu, t_mm, gravity = null, p = TOPO_P }){
+  const { mesh } = prob, KE = topoKE(nu);
+  const Ee = topoStiffness(x, E_MPa * t_mm, p);
+  const F = gravity ? prob.F.map((v, i) => v + gravity[i]) : prob.F;
+  const u = topoSolve(mesh, Ee, KE, F, prob.fixed);
+  const ce = new Float64Array(mesh.nel);   // ueᵀ·KE·ue per element, for E·t = 1
+  let c = 0;
+  for(let e = 0; e < mesh.nel; e++){
+    let s = 0;
+    for(let a = 0; a < 8; a++){ const ua = u[mesh.edof[e*8 + a]]; let r = 0; for(let b = 0; b < 8; b++) r += KE[a*8 + b] * u[mesh.edof[e*8 + b]]; s += ua * r; }
+    ce[e] = s; c += Ee[e] * s;
+  }
+  return { u, ce, c, F };
+}
+
+/* Element-centre stresses (MPa) of a design: von Mises and principal stresses with direction. */
+function topoStress(prob, x, u, { E_MPa, nu, p = TOPO_P }){
+  const { mesh } = prob, { nel, edof, h } = mesh;
+  const vm = new Float64Array(nel), s1 = new Float64Array(nel), s2 = new Float64Array(nel), ang = new Float64Array(nel);
+  const D = E_MPa / (1 - nu*nu);
+  const Bx = [-1,0,1,0,1,0,-1,0], By = [0,-1,0,-1,0,1,0,1], Bg = [-1,-1,-1,1,1,1,1,-1];
+  for(let e = 0; e < nel; e++){
+    let ex = 0, ey = 0, g = 0;
+    for(let a = 0; a < 8; a++){ const ua = u[edof[e*8 + a]]; ex += Bx[a] * ua; ey += By[a] * ua; g += Bg[a] * ua; }
+    ex /= 2*h; ey /= 2*h; g /= 2*h;
+    const scale = TOPO_EMIN + (1 - TOPO_EMIN) * Math.pow(x[e], p);
+    const sx = scale * D * (ex + nu*ey), sy = scale * D * (nu*ex + ey), txy = scale * D * (1 - nu) / 2 * g;
+    vm[e] = Math.sqrt(sx*sx - sx*sy + sy*sy + 3*txy*txy);
+    const c = (sx + sy) / 2, r = Math.hypot((sx - sy) / 2, txy);
+    s1[e] = c + r; s2[e] = c - r; ang[e] = 0.5 * Math.atan2(2*txy, sx - sy);
+  }
+  return { vm, s1, s2, ang };
+}
+
+// Density filter weights (top88, ft = 2): H_ij = max(0, rmin − dist), as sparse neighbour lists.
+function topoFilter(mesh, rmin){
+  const { nelx, nely, nel } = mesh, R = Math.ceil(rmin) - 1;
+  const nb = [], wt = [], Hs = new Float64Array(nel);
+  for(let ex = 0; ex < nelx; ex++) for(let ey = 0; ey < nely; ey++){
+    const e = ex * nely + ey, js = [], ws = [];
+    for(let kx = Math.max(0, ex - R); kx <= Math.min(nelx - 1, ex + R); kx++)
+      for(let ky = Math.max(0, ey - R); ky <= Math.min(nely - 1, ey + R); ky++){
+        const w = rmin - Math.hypot(ex - kx, ey - ky);
+        if(w > 0){ js.push(kx * nely + ky); ws.push(w); }
+      }
+    nb[e] = Int32Array.from(js); wt[e] = Float64Array.from(ws); Hs[e] = ws.reduce((a, b) => a + b, 0);
+  }
+  return { nb, wt, Hs };
+}
+const topoApply = (flt, v) => { const out = new Float64Array(v.length); for(let e = 0; e < v.length; e++){ let s = 0; const nb = flt.nb[e], wt = flt.wt[e]; for(let k = 0; k < nb.length; k++) s += wt[k] * v[nb[k]]; out[e] = s / flt.Hs[e]; } return out; };
+const topoApplyT = (flt, v) => { const out = new Float64Array(v.length); for(let e = 0; e < v.length; e++){ const nb = flt.nb[e], wt = flt.wt[e]; for(let k = 0; k < nb.length; k++) out[nb[k]] += wt[k] * v[e] / flt.Hs[e]; } return out; };
+
+/* SIMP with optimality criteria, as top88, with its Heaviside projection (top88 §5.3, after
+   Guest et al. 2004): the filtered density is pushed toward 0 or 1 by a projection whose
+   sharpness β doubles every 25 iterations (or on convergence) up to 16, so the design ends close
+   to black and white and cutting it at 0.5 loses almost nothing. A generator: each step yields
+   the iteration's state, so a page can draw progress and a test can simply drain it. Passive
+   (deck) elements stay solid and count toward the material kept. */
+function* topoOptimize(prob, { volfrac, E_MPa, nu, t_mm, rmin = null, maxIter = 200, tolX = 0.01, move = 0.2, project = true, betaMax = 16, den_g_cm3 = 0 }){
+  const { mesh, passive } = prob, nel = mesh.nel;
+  const nPassive = passive.reduce((a, b) => a + b, 0);
+  if(volfrac * nel < nPassive + 1) throw new Error(`keep at least ${Math.ceil(100 * (nPassive + 1) / nel)}% — the deck alone is that much`);
+  // Filter radius in elements, tied to the depth count: wide enough to stop checkerboards, narrow
+  // enough that a hanger a few elements across can still come out solid.
+  const flt = topoFilter(mesh, rmin || Math.max(1.5, mesh.nely / 14));
+  const xActive = (volfrac * nel - nPassive) / (nel - nPassive);
+  let x = new Float64Array(nel).fill(xActive);
+  for(let e = 0; e < nel; e++) if(passive[e]) x[e] = 1;
+  let beta = 1;
+  const proj = xt => { if(!project) return xt; const o = new Float64Array(nel); const eb = Math.exp(-beta); for(let e = 0; e < nel; e++) o[e] = 1 - Math.exp(-beta * xt[e]) + xt[e] * eb; return o; };
+  const phys = v => { const p = proj(topoApply(flt, v)); for(let e = 0; e < nel; e++) if(passive[e]) p[e] = 1; return p; };
+  // With β > 1 the uniform start projects above the budget; the first OC step restores it.
+  let xPhys = phys(x), change = 1, iter = 0, loopBeta = 0;
+  while(iter < maxIter){
+    iter++; loopBeta++;
+    // Self-weight is a load that depends on the design: weight is linear in density, stiffness
+    // is not, so the sensitivity gains 2·ueᵀ·∂fe/∂x (Bruyneel & Duysinx 2005). Elements whose
+    // weight costs more than their stiffness earns get a positive gradient and are removed.
+    const gravity = den_g_cm3 > 0 ? topoGravity(prob, xPhys, den_g_cm3, t_mm) : null;
+    const { c, ce, u } = topoAnalyze(prob, xPhys, { E_MPa, nu, t_mm, gravity });
+    const Et = E_MPa * t_mm, w1 = den_g_cm3 * 1e-6 * mesh.h * mesh.h * t_mm * 9.80665;
+    const xTilde = topoApply(flt, x);
+    const dx = new Float64Array(nel);
+    for(let e = 0; e < nel; e++) dx[e] = project ? beta * Math.exp(-beta * xTilde[e]) + Math.exp(-beta) : 1;
+    const dcPhys = new Float64Array(nel), dvPhys = new Float64Array(nel);
+    for(let e = 0; e < nel; e++){
+      if(passive[e]) continue;
+      let g = 0;
+      if(w1) for(let a = 1; a < 8; a += 2) g += u[mesh.edof[e*8 + a]] * (-w1 / 4);
+      dcPhys[e] = (-TOPO_P * Et * (1 - TOPO_EMIN) * Math.pow(xPhys[e], TOPO_P - 1) * ce[e] + 2 * g) * dx[e];
+      dvPhys[e] = dx[e];
+    }
+    const dc = topoApplyT(flt, dcPhys), dv = topoApplyT(flt, dvPhys);
+    let dmax = 1; for(let e = 0; e < nel; e++) dmax = Math.max(dmax, -dc[e]);
+    let l1 = 0, l2 = 1e9 * dmax;
+    let xnew;
+    // Bounded bisection: under self-weight the budget can go slack — every element may cost more
+    // load than it adds stiffness — and then the multiplier heads to zero instead of converging.
+    // The design then simply keeps less material than allowed, which is the honest answer.
+    for(let bis = 0; bis < 200 && (l2 - l1) / (l1 + l2) > 1e-4; bis++){
+      const lmid = (l1 + l2) / 2;
+      xnew = new Float64Array(nel);
+      for(let e = 0; e < nel; e++){
+        if(passive[e]){ xnew[e] = 1; continue; }
+        const be = Math.sqrt(Math.max(0, -dc[e]) / (Math.max(dv[e], 1e-30) * lmid));
+        xnew[e] = Math.max(0, Math.max(x[e] - move, Math.min(1, Math.min(x[e] + move, x[e] * be))));
+      }
+      const xp = phys(xnew);
+      if(xp.reduce((a, b) => a + b, 0) > volfrac * nel) l1 = lmid; else l2 = lmid;
+    }
+    change = 0;
+    for(let e = 0; e < nel; e++) change = Math.max(change, Math.abs(xnew[e] - x[e]));
+    x = xnew; xPhys = phys(x);
+    const vol = xPhys.reduce((a, b) => a + b, 0) / nel;
+    yield { iter, c, change, vol, beta, xPhys };
+    if(project && beta < betaMax && (loopBeta >= 25 || change <= tolX)){ beta *= 2; loopBeta = 0; xPhys = phys(x); continue; }
+    if(change <= tolX && (!project || beta >= betaMax)) break;
+  }
+  return xPhys;
+}
+
+// Black-and-white version of a design: what a shop would cut.
+function topoThreshold(prob, xPhys, cut = 0.5){
+  const x = new Float64Array(xPhys.length);
+  for(let e = 0; e < x.length; e++) x[e] = prob.passive[e] || xPhys[e] >= cut ? 1 : 0;
+  return x;
+}
+/* The cut level matters when a member is thinner than the filter: at 0.5 a gray hanger can
+   vanish and leave the deck hanging. Try cut levels from 0.5 down, keep those within 5 points of
+   the material budget, and return the one with the most stiffness per unit of material — the
+   number the page reports — with the cut it used. */
+function topoBestCut(prob, xPhys, { volfrac, E_MPa, nu, t_mm }){
+  let best = null;
+  for(const cut of [0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2]){
+    const x = topoThreshold(prob, xPhys, cut);
+    const kept = x.reduce((a, b) => a + b, 0) / x.length;
+    if(kept > volfrac + 0.05 && best) break;
+    const c = topoAnalyze(prob, x, { E_MPa, nu, t_mm }).c;
+    const score = 1 / (c * kept);
+    if(!best || score > best.score) best = { x, cut, kept, c, score };
+  }
+  return best;
+}
+
+/* The numbers a person asks for, of a black-and-white design: mass, largest deflection of the
+   material that is there, peak von Mises away from the load and support pads, and compliance. */
+function topoMeasure(prob, x, mat, t_mm, withGravity){
+  const E = mat.E_GPa * 1000;
+  const gravity = withGravity ? topoGravity(prob, x, mat.den, t_mm) : null;
+  const a = topoAnalyze(prob, x, { E_MPa: E, nu: mat.nu, t_mm, gravity });
+  const st = topoStress(prob, x, a.u, { E_MPa: E, nu: mat.nu });
+  const { mesh } = prob, near = new Uint8Array(mesh.nel), solidNode = new Uint8Array(mesh.nn);
+  const special = new Set([...prob.loadNodes, ...prob.supportNodes]);
+  let defl = 0, peak = 0, area = 0;
+  for(let e = 0; e < mesh.nel; e++){
+    if(x[e] < 0.5) continue;
+    area++;
+    for(let a2 = 0; a2 < 8; a2 += 2){ const nd = mesh.edof[e*8 + a2] / 2; solidNode[nd] = 1; if(special.has(nd)) near[e] = 1; }
+  }
+  for(let nd = 0; nd < mesh.nn; nd++) if(solidNode[nd]) defl = Math.max(defl, Math.hypot(a.u[2*nd], a.u[2*nd + 1]));
+  for(let e = 0; e < mesh.nel; e++) if(x[e] >= 0.5 && !near[e]) peak = Math.max(peak, st.vm[e]);
+  const mass_kg = area * mesh.h * mesh.h * t_mm * mat.den * 1e-6;
+  const work = a.F.reduce((s, f, i) => s + f * a.u[i], 0);   // = compliance, the stiffness measure
+  return { area_frac: area / mesh.nel, mass_kg, defl_mm: defl, peak_MPa: peak, sf: peak > 0 ? mat.sy / peak : Infinity, compliance: work, u: a.u, stress: st };
+}
+
+/* An OpenSCAD plate of the black-and-white design, one square per run of solid elements in a
+   row, extruded to the thickness, in the app's hobby-grade file contract. */
+function topoToScad(prob, x, t_mm, title){
+  const { mesh } = prob, { nelx, nely, h } = mesh, f = v => +v.toFixed(3);
+  const runs = [];
+  for(let ey = 0; ey < nely; ey++){
+    let start = -1;
+    for(let ex = 0; ex <= nelx; ex++){
+      const solid = ex < nelx && x[ex * nely + ey] >= 0.5;
+      if(solid && start < 0) start = ex;
+      if(!solid && start >= 0){ runs.push([start, nely - 1 - ey, ex - start]); start = -1; }
+    }
+  }
+  // The SPEC size is the shape's own bounding box: the optimizer may leave a corner of the domain empty.
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for(const [ex, ey, n] of runs){ x0 = Math.min(x0, ex); x1 = Math.max(x1, ex + n); y0 = Math.min(y0, ey); y1 = Math.max(y1, ey + 1); }
+  const W = f((x1 - x0) * h), H = f((y1 - y0) * h);
+  for(const r of runs){ r[0] -= x0; r[1] -= y0; }
+  return `// PART: ${title}
+// KIND: mechanical
+// NOTE: generated by PartForge Load map from a ${nelx} x ${nely} element SIMP topology optimization; the outline is stepped at the element size (${f(h)} mm) — smooth it before cutting
+// NOTE: the optimizer checked stiffness under one load case only; it did not check buckling of any strut — check every member in compression
+// SPEC-BEGIN
+// {"name":"${title.replace(/"/g, '')}","size_mm":[${W},${H},${f(t_mm)}],"parts":[{"name":"plate","role":"lightened plate","size_mm":[${W},${H},${f(t_mm)}]}],"joints":[]}
+// SPEC-END
+cell = ${f(h)}; // element size of the optimization mesh (mm)
+thick = ${f(t_mm)}; // plate thickness (mm)
+// --- end parameters ---
+module plate(){
+  linear_extrude(height = thick) union(){
+${runs.map(([ex, ey, n]) => `    translate([${f(ex * h)}, ${f(ey * h)}]) square([${f(n * h)}, cell]);`).join('\n')}
+  }
+}
+module main(){ plate(); }
+main();
+`;
+}
+/* TOPO-END */
+
+// ------------------------------- the page ---------------------------------
+const $ = id => document.getElementById(id);
+const fmt = (v, d = 1) => (v >= 1e5 || (v > 0 && v < 1e-2)) ? v.toExponential(2) : v.toFixed(d);
+for(const [id, m] of Object.entries(TOPO_MATERIALS)){ const o = document.createElement('option'); o.value = id; o.textContent = `${m.name} (E ${m.E_GPa} GPa, yield ${m.sy} MPa)`; $('material').appendChild(o); }
+const PRESETS = {
+  bridge_top:    { span: 1200, depth: 400, thick: 10, load: 20000 },
+  bridge_bottom: { span: 1200, depth: 400, thick: 10, load: 20000 },
+  cantilever:    { span: 300, depth: 150, thick: 6, load: 3000 },
+  mbb:           { span: 600, depth: 200, thick: 10, load: 10000 },
+};
+$('preset').addEventListener('change', () => { const p = PRESETS[$('preset').value]; $('span').value = p.span; $('depth').value = p.depth; $('thick').value = p.thick; $('load').value = p.load; reset(); });
+$('volfrac').addEventListener('input', () => { $('vfOut').textContent = $('volfrac').value + '%'; });
+for(const id of ['span', 'depth', 'thick', 'load', 'material', 'res', 'gravity']) $(id).addEventListener('change', reset);
+
+let state = { prob: null, solid: null, opt: null, xOpt: null, running: false, stop: false };
+function inputs(){
+  const span = +$('span').value, depth = +$('depth').value, t = +$('thick').value, load = +$('load').value;
+  if(!(span > 0 && depth > 0 && t > 0 && load > 0)) throw new Error('span, depth, thickness and load must all be positive numbers');
+  if(depth > span * 2) throw new Error('make the span at least half the depth — this mesh runs along the span');
+  return { preset: $('preset').value, span_mm: span, depth_mm: depth, t_mm: t, load_N: load, mat: TOPO_MATERIALS[$('material').value], resolution: +$('res').value, gravity: $('gravity').value === 'on', volfrac: +$('volfrac').value / 100 };
+}
+function reset(){ state = { prob: null, solid: null, opt: null, xOpt: null, running: false, stop: false }; $('openBtn').disabled = true; $('results').innerHTML = '<tr><td class="dim">Map the load, then remove material.</td></tr>'; $('explain').innerHTML = ''; clear($('solidCv')); clear($('optCv')); }
+function clear(cv){ const g = cv.getContext('2d'); g.fillStyle = '#0a0d12'; g.fillRect(0, 0, cv.width, cv.height); }
+const status = s => { $('status').textContent = s; };
+
+function sizeCanvas(cv, prob){
+  const { nelx, nely } = prob.mesh;
+  const px = Math.max(2, Math.floor(960 / nelx));
+  cv.width = nelx * px; cv.height = nely * px;
+  return px;
+}
+function drawMarks(g, prob, px){
+  const { mesh } = prob;
+  const at = nd => [Math.floor(nd / (mesh.nely + 1)) * px, (nd % (mesh.nely + 1)) * px];
+  g.fillStyle = '#e6edf3';
+  for(const nd of prob.supportNodes){ const [X, Y] = at(nd); g.beginPath(); g.moveTo(X, Y); g.lineTo(X - px*1.5, Y + px*2.4); g.lineTo(X + px*1.5, Y + px*2.4); g.closePath(); g.globalAlpha = .7; g.fill(); g.globalAlpha = 1; }
+  g.strokeStyle = '#f0a35e'; g.lineWidth = Math.max(1, px / 2);
+  const ln = [...prob.loadNodes], step = Math.max(1, Math.round(ln.length / 12));
+  ln.forEach((nd, i) => { if(i % step) return; const [X, Y] = at(nd); g.beginPath(); g.moveTo(X, Y - px*4); g.lineTo(X, Y); g.lineTo(X - px, Y - px*1.2); g.moveTo(X, Y); g.lineTo(X + px, Y - px*1.2); g.stroke(); });
+}
+function drawStress(cv, prob, x, st, peak){
+  const px = sizeCanvas(cv, prob), g = cv.getContext('2d'), { nelx, nely } = prob.mesh;
+  g.fillStyle = '#0a0d12'; g.fillRect(0, 0, cv.width, cv.height);
+  const lo = Math.log10(peak / 300);
+  for(let ex = 0; ex < nelx; ex++) for(let ey = 0; ey < nely; ey++){
+    const e = ex * nely + ey; if(x[e] < 0.5) continue;
+    const t = Math.min(1, Math.max(0, (Math.log10(Math.max(st.vm[e], 1e-12)) - lo) / (Math.log10(peak) - lo)));
+    const r = Math.round(30 + t * (240 - 30)), gg = Math.round(42 + t * (163 - 42)), b = Math.round(58 + t * (94 - 58));
+    g.fillStyle = `rgb(${r},${gg},${b})`; g.fillRect(ex * px, ey * px, px, px);
+  }
+  // principal-direction strokes on a coarse grid: the dominant principal stress, coloured by sign
+  const k = Math.max(2, Math.round(nelx / 30));
+  g.lineWidth = Math.max(1, px / 2.5);
+  for(let ex = Math.floor(k/2); ex < nelx; ex += k) for(let ey = Math.floor(k/2); ey < nely; ey += k){
+    const e = ex * nely + ey; if(x[e] < 0.5) continue;
+    const tension = Math.abs(st.s1[e]) >= Math.abs(st.s2[e]);
+    const a = tension ? st.ang[e] : st.ang[e] + Math.PI / 2, L = k * px * 0.42;
+    const cx = (ex + .5) * px, cy = (ey + .5) * px, dx = Math.cos(a) * L, dy = -Math.sin(a) * L;
+    g.strokeStyle = tension ? '#3f8fdc' : '#e5534b'; g.beginPath(); g.moveTo(cx - dx, cy - dy); g.lineTo(cx + dx, cy + dy); g.stroke();
+  }
+  drawMarks(g, prob, px);
+}
+function drawDesign(cv, prob, x, st){
+  const px = sizeCanvas(cv, prob), g = cv.getContext('2d'), { nelx, nely } = prob.mesh;
+  g.fillStyle = '#0a0d12'; g.fillRect(0, 0, cv.width, cv.height);
+  for(let ex = 0; ex < nelx; ex++) for(let ey = 0; ey < nely; ey++){
+    const e = ex * nely + ey; const v = x[e]; if(v < 0.05) continue;
+    let col;
+    if(prob.passive[e]) col = [154, 164, 178];
+    else if(st){ const tension = st.s1[e] + st.s2[e] >= 0; col = tension ? [63, 143, 220] : [229, 83, 75]; }
+    else col = [230, 237, 243];
+    g.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${Math.min(1, v).toFixed(3)})`; g.fillRect(ex * px, ey * px, px, px);
+  }
+  drawMarks(g, prob, px);
+}
+
+async function mapLoad(){
+  const I = inputs();
+  status('solving the solid slab…');
+  await new Promise(r => setTimeout(r, 20));
+  const prob = topoProblem({ preset: I.preset, span_mm: I.span_mm, depth_mm: I.depth_mm, load_N: I.load_N, resolution: I.resolution });
+  const solid = new Float64Array(prob.mesh.nel).fill(1);
+  const m = topoMeasure(prob, solid, I.mat, I.t_mm, I.gravity);
+  state.prob = prob; state.solid = m; state.I = I;
+  drawStress($('solidCv'), prob, solid, m.stress, Math.max(m.peak_MPa, 1e-9));
+  status(`solid slab: ${prob.mesh.nelx} × ${prob.mesh.nely} elements, ${prob.mesh.ndof} unknowns, solved`);
+  renderResults();
+  return prob;
+}
+
+async function optimize(){
+  if(state.running) return;
+  const I = inputs();
+  if(!state.prob || JSON.stringify(state.I) !== JSON.stringify(I)) await mapLoad();
+  state.running = true; state.stop = false; $('stopBtn').disabled = false; $('optBtn').disabled = true; $('mapBtn').disabled = true;
+  const prob = state.prob;
+  try {
+    const gen = topoOptimize(prob, { volfrac: I.volfrac, E_MPa: I.mat.E_GPa * 1000, nu: I.mat.nu, t_mm: I.t_mm, den_g_cm3: I.gravity ? I.mat.den : 0 });
+    let last = null, t0 = performance.now();
+    for(;;){
+      const r = gen.next();
+      if(r.done) break;
+      last = r.value;
+      if(performance.now() - t0 > 60){ drawDesign($('optCv'), prob, last.xPhys, null); status(`removing material… iteration ${last.iter}, change ${last.change.toFixed(3)}, kept ${(100 * last.vol).toFixed(1)}%`); await new Promise(res => setTimeout(res, 0)); t0 = performance.now(); }
+      if(state.stop) break;
+    }
+    const cut = topoBestCut(prob, last.xPhys, { volfrac: I.volfrac, E_MPa: I.mat.E_GPa * 1000, nu: I.mat.nu, t_mm: I.t_mm });
+    const x = cut.x; state.cut = cut.cut;
+    const m = topoMeasure(prob, x, I.mat, I.t_mm, I.gravity);
+    state.opt = m; state.xOpt = x; state.iters = last.iter; state.stopped = state.stop;
+    drawDesign($('optCv'), prob, x, m.stress);
+    state.atLimit = !state.stop && last.iter >= 200;
+    status(`${state.stop ? 'stopped' : state.atLimit ? 'reached the 200-iteration limit (close, not fully converged)' : 'converged'} after ${last.iter} iterations; the black-and-white shape (cut at ${state.cut}) is what is measured`);
+    renderResults();   // enables the open button unless the shape came out broken
+  } catch(err){ status('could not optimize: ' + err.message); }
+  finally { state.running = false; $('stopBtn').disabled = true; $('optBtn').disabled = false; $('mapBtn').disabled = false; }
+}
+
+function renderResults(){
+  const S = state.solid, O = state.opt, I = state.I;
+  if(!S) return;
+  const row = (k, a, b, note = '') => `<tr><th>${k}</th><td class="num">${a}</td><td class="num">${b ?? '—'}</td><td class="small dim">${note}</td></tr>`;
+  const sfCls = sf => sf >= 2 ? 'good' : sf >= 1 ? 'warn' : 'bad';
+  let html = `<tr><th></th><th>Solid slab</th><th>Lightened</th><th></th></tr>`;
+  html += row('Material kept', '100%', O ? (100 * O.area_frac).toFixed(1) + '%' : null);
+  html += row('Mass', fmt(S.mass_kg, 3) + ' kg', O ? fmt(O.mass_kg, 3) + ' kg' : null, `${I.mat.name}, ${I.t_mm} mm thick`);
+  html += row('Largest deflection', fmt(S.defl_mm, 4) + ' mm', O ? fmt(O.defl_mm, 4) + ' mm' : null, I.gravity ? 'load plus the structure’s own weight' : 'under the load alone');
+  html += row('Peak stress (von Mises)', fmt(S.peak_MPa) + ' MPa', O ? fmt(O.peak_MPa) + ' MPa' : null, 'away from the load and support pads');
+  html += row('Safety factor on yield', `<span class="${sfCls(S.sf)}">${fmt(S.sf, 2)}</span>`, O ? `<span class="${sfCls(O.sf)}">${fmt(O.sf, 2)}</span>` : null, `yield ${I.mat.sy} MPa; buckling not checked`);
+  if(O){
+    const keep = S.compliance / O.compliance, perKg = keep * S.mass_kg / O.mass_kg;
+    html += row('Overall stiffness', '100%', (100 * keep).toFixed(1) + '%', 'solid compliance ÷ this compliance (strain energy under the same loads); over 100% means stiffer than solid');
+    html += row('Stiffness per kg', '1.00×', perKg.toFixed(2) + '×', 'against the solid slab; a plain plate thinned to the same mass scores exactly 1.00×');
+    const saved = 100 * (1 - O.area_frac);
+    // A shape that lost its connections (a member cut away, the deck hanging) is not a result.
+    const broken = !(perKg > 0.25) || O.defl_mm > 20 * S.defl_mm;
+    let ex = '';
+    if(broken){
+      ex = `<p class="bad"><b>No usable shape came out of this run.</b> The black-and-white cut is ${perKg.toFixed(2)}× as stiff per kilogram as the solid slab and deflects ${fmt(O.defl_mm, 3)} mm against ${fmt(S.defl_mm, 3)} — members were lost. ` +
+        (I.gravity ? 'When the load is tiny next to the structure’s own weight, the stiffest answer is to remove almost everything, and the optimizer cut too far. Raise the load, or turn self-weight off to size for the load alone.' : 'Use a finer resolution or keep more material.') + '</p>';
+    } else {
+      ex = `<p><b>${saved.toFixed(0)}% of the material is gone.</b> `;
+      if(keep > 1) ex += `The lighter shape is <b class="good">stiffer overall than the solid slab</b> (${(100 * keep).toFixed(0)}% of its stiffness)` + (I.gravity ? ': most of what the solid slab carried was its own weight, so removing material removed load faster than it removed stiffness.' : '.');
+      else ex += `It keeps ${(100 * keep).toFixed(0)}% of the solid slab's stiffness, so each kilogram does ${perKg.toFixed(2)}× the work. Under a fixed load removing material can never make a structure stiffer — this is the best trade the optimizer found` + (I.gravity ? '.' : '; turn self-weight on for a long span, where the answer can change.');
+      ex += ` Peak stress went from ${fmt(S.peak_MPa)} to ${fmt(O.peak_MPa)} MPa${O.peak_MPa < S.peak_MPa ? ' — <b class="good">lower</b> than the solid slab' : ''}. The largest single-point deflection went from ${fmt(S.defl_mm, 3)} to ${fmt(O.defl_mm, 3)} mm` + (O.defl_mm > S.defl_mm && keep > 1 ? ': the deck now spans between hangers, so one point can move more even while the structure as a whole is stiffer.' : '.') + '</p>';
+      if(I.gravity && O.area_frac < I.volfrac - 0.05) ex += `<p>The optimizer was allowed ${(100 * I.volfrac).toFixed(0)}% and chose to keep only ${(100 * O.area_frac).toFixed(0)}%: past that point, more material added more weight than stiffness.</p>`;
+      if(perKg < 1) ex += `<p class="bad">This shape is <b>worse per kilogram than a plain solid plate ${(100 * O.area_frac).toFixed(0)}% as thick</b> (${perKg.toFixed(2)}×): the mesh is too coarse for the members it needs. Use a finer resolution or keep more material before trusting it.</p>`;
+      if(O.sf < 1) ex += `<p class="bad">The lightened shape yields under this load (safety factor ${fmt(O.sf, 2)}). Keep more material, use a stronger material, or make it thicker.</p>`;
+    }
+    ex += `<p class="small dim">Members drawn red are in compression. A slender strut buckles long before its stress reaches yield, and that is not checked here — size every red member for buckling (Euler: P<sub>cr</sub> = π²EI/(KL)²) before trusting the safety factor above.${state.stopped ? ' The optimization was stopped early; the shape is not converged.' : state.atLimit ? ' The optimization reached its iteration limit; the shape is close to, not at, its optimum.' : ''}</p>`;
+    state.broken = broken;
+    $('openBtn').disabled = broken;
+    $('explain').innerHTML = ex;
+  }
+  $('results').innerHTML = html;
+}
+
+$('mapBtn').addEventListener('click', () => { mapLoad().catch(err => status('could not map the load: ' + err.message)); });
+$('optBtn').addEventListener('click', () => { optimize().catch(err => status(err.message)); });
+$('stopBtn').addEventListener('click', () => { state.stop = true; });
+$('openBtn').addEventListener('click', () => {
+  if(!state.xOpt) return;
+  const I = state.I, title = `${$('preset').selectedOptions[0].textContent.split(' — ')[0]} ${I.span_mm}×${I.depth_mm} mm, lightened to ${(100 * state.opt.area_frac).toFixed(0)}%`;
+  const code = topoToScad(state.prob, state.xOpt, I.t_mm, title);
+  // Chunked: a fine mesh writes a file long enough that spreading every byte into one call overflows the stack.
+  const bytes = new TextEncoder().encode(code); let bin = '';
+  for(let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  const b64 = btoa(bin);
+  window.open('index.html#c=' + encodeURIComponent(b64) + '&g=hobby', '_blank', 'noopener');
+});
+reset();
+</script>
+</body>
+</html>

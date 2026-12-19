@@ -34,7 +34,8 @@ behind **Run ▸**.
 Header: the logo, a subtitle that states the current mode, **? Help** and **⚙ Settings**. On
 screens 1000 px and wider it also has **Engine study (concept)**, a link to a separate
 educational page (*Engine Design Study* below). On narrower screens the Help dialog has the
-same link. Both open the page in a new tab, so the app and its conversation stay where they were.
+same link. Both open the page in a new tab, so the app and its conversation stay where they were. From 1180 px it
+also has **Load map**, a second separate page (*Load map* below), also in Help at every width.
 
 Left column, top to bottom:
 
@@ -806,6 +807,27 @@ Using PartForge from a plain chat on claude.ai needs the HTTP server hosted some
 hosting takes, and what it costs in CPU, is in
 [docs/MCP-STUDY.md](docs/MCP-STUDY.md). To host it on a VM (one script, TLS, a token, rate limits), see
 [deploy/README.md](deploy/README.md). Details: [headless/README.md](headless/README.md).
+
+## Load map (where the load goes, and what material can come out)
+
+**[`load-map.html`](load-map.html)** (live at `/Partforge/load-map.html`). Pick a bridge (deck on
+top or below), a bracket or a beam; set span, depth, thickness, load and material. **Map the
+load** solves the solid slab with 2D plane-stress finite elements and draws von Mises stress with
+the principal directions (blue pulls, red pushes). **Remove material** runs SIMP topology
+optimization (Andreassen et al. 2011, *top88*, with Heaviside projection) down to the fraction
+you keep, then reports mass, deflection, peak stress, safety factor on yield, overall stiffness
+and stiffness per kilogram against the solid slab. **Open the shape in PartForge** loads it here
+as a hobby-grade plate for the usual checks.
+
+What it will and will not tell you. Under a fixed load, removing material never makes a structure
+stiffer; it makes each kilogram work harder (1.1–1.4× a plainly thinned plate at the medium
+setting). With **self-weight** on — long spans, where the structure mostly carries itself — a
+lighter shape can be stiffer and less stressed than the solid one, and the page says when that
+happened. It is 2D, linear-elastic, one load case, and **does not check buckling**, fatigue or
+joints: a screening and shape-finding tool, not a structural sign-off. A run whose shape lost its
+connections is reported as unusable and cannot be exported. Tests: `tests/load-map.test.mjs`
+(the solver against closed forms and the page's claims) and `tests/harness/load-map.mjs` (the page
+run end to end in Chromium), both in `node tests/run.mjs`.
 
 ## Engine Design Study (educational, separate from flight-part readiness)
 

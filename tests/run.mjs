@@ -78,9 +78,11 @@ for(const t of ['flight-eng.test.mjs', 'flight-cmm.test.mjs', 'flight-decl.test.
     const g = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32' });
     if(g.status === 0) found = inPaths([g.stdout.trim()]);
   }
-  if(found){
-    console.log('\n===== rendered: the Engine Design Study page in Chromium at 320–1280 px =====');
-    const r = spawnSync(process.execPath, [path.join(harness, 'engine-study.mjs')], { stdio: 'inherit', cwd: harness,
+  // The Load map page too (tests/harness/load-map.mjs, about 20 s): Map → Remove → Open, run in
+  // a browser at phone, tablet and desktop widths, and the app's links to it.
+  if(found) for(const [script, what] of [['engine-study.mjs', 'the Engine Design Study page'], ['load-map.mjs', 'the Load map page, run end to end']]){
+    console.log(`\n===== rendered: ${what} in Chromium at 320–1280 px =====`);
+    const r = spawnSync(process.execPath, [path.join(harness, script)], { stdio: 'inherit', cwd: harness,
       env: { ...process.env, NODE_PATH: [found, process.env.NODE_PATH].filter(Boolean).join(path.delimiter) } });
     if(r.status === 3) console.log('===== rendered: SKIPPED — no Chromium could be launched (see above) =====');
     else if(r.status !== 0) failed++;

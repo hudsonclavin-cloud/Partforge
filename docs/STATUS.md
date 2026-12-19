@@ -1,7 +1,7 @@
 # Status — a stopping point
 
 Written at Gen 27, extended at Gen 29 (2026-09-23), Gen 32 (2026-09-28), Gen 33 (2026-09-30) and
-Gen 40 (2026-12-19) so that whoever picks this up next, cold, knows what is
+Gen 40 and Gen 41 (2026-12-19) so that whoever picks this up next, cold, knows what is
 verified, by what, and what is open with its numbers. The commit log (`git log --oneline`,
 one `Gen N:` line per iteration) is the history; this is the state.
 
@@ -35,6 +35,8 @@ one `Gen N:` line per iteration) is the history; this is the state.
 | The local OpenAI proxy spends its key only for the page it hosts — never for another website or a rebound hostname | attack requests against the running server, which fail on the unguarded version | `node tests/run.mjs` (node:test section) |
 | The Engine Design Study page stays in scope, at the source. The scope notice is there, first and not hidden, and the page loads and offers nothing. Every number in its prose is on an allowlist, and there is no unit, engine quantity, propellant or build step. Every ledger row declares its origin, an AI's row is never evidence, and none claims validation. Every arrow is followed whatever draws it, and none from the model reaches the ledger. The propulsion boxes say PartForge has nothing like them. The chart is labelled synthetic wherever its numbers appear, the page says it is not a plan, and both links from the app open a new tab | `tests/engine-study.test.mjs` (9 checks); 40 planted violations, each caught | `node tests/run.mjs` (node:test section) |
 | And as rendered, at 320–1280 px. The scope notice is on the first screen, and the reachable text passes the same checks. The drawn arrows keep the model out of the ledger. Touch targets are 44 px, page-section jumps clear the sticky header, and a tap shows the chart's readout. The header link fits from 1000 px, and Help opens a new tab | real Chromium; a number a script inserts, a hiding rule that names no element and an unclassed dashed line each pass the source check and fail this one | `cd tests/harness && node engine-study.mjs` |
+| The Load map's solver is right where a closed form exists (bar exact, cantilever within 1 % of Timoshenko), never gets stiffer by losing material under a fixed load, and its optimized shapes beat a thinned plate per kilogram; under self-weight a long bridge gets stiffer and less stressed with material removed | `tests/load-map.test.mjs` (9 checks) on the TOPO block extracted unedited | `node tests/run.mjs` (node:test section) |
+| The doctrine a model reads cannot contradict the load checker: every example passes, every sizing rule followed literally passes, every missing input is named at once | `headless/test/doctrine.test.mjs` (8 checks); both are generated from `LOAD_CHECKS` | `node tests/run.mjs` |
 
 ## The three Gens this stopping point closes
 
@@ -452,6 +454,64 @@ one `Gen N:` line per iteration) is the history; this is the state.
     flight-module assertions, 25 `node:test` checks, 53 headless checks, the rendered study page
     — all green.
 
+- **Gen 41** — two requests: make a model's design pass the physics check on the first try, and
+  a load calculator ("if you were to build a bridge … show where all the load would be, and what
+  material you could remove, and it would be stronger, if not the same strength").
+  - **First try (Gen 41a, `50d6493`).** The premise that models already get it right does not hold
+    in the only data there is: `docs/runs/2026-10-06-gemini-flight-x5` had 5 of 6 first attempts
+    fail, each on a rule the doctrine stated one way and the checker enforced another. Auditing
+    for that class found it again — 3 of the 5 load examples the doctrine showed a model failed
+    their own checks (flutter SF 1.20 < 1.5; thread engagement 9 mm where 12 was needed; orifice
+    SF 0.91), `orifice_flow` had no rules prose or fluid list, the shear-pin advice could not pass
+    (no grade for nylon; a bare `2-56` did not parse), and `bolt_shear` without `plate_t_mm`
+    divided by zero and always failed. Fix: one table, `LOAD_CHECKS` (required inputs, defaults,
+    sizing rules), from which both the checker (`evalLoad`, now a pure function in the ENG block)
+    and the doctrine's load section are generated, so they cannot disagree again; a refusal names
+    every missing input at once; a failure states the value that passes, computed by the same
+    function. `headless/test/doctrine.test.mjs` (8 checks) holds every doctrine example, every
+    sizing rule followed literally, every grade and fluid named, and every "passes with" value to
+    the checker. **Not measured:** the first-try rate after the fix. That needs a live model run
+    (no key in this session); until then the claim is "the known cause is removed and guarded",
+    not "models pass first time".
+  - **Load map (`load-map.html`, Gen 41b).** A separate page, linked from Help and (from 1180 px)
+    the header. Pick a bridge (deck on top or below), a bracket or a beam, span, depth,
+    thickness, load and material: it solves the solid slab with 2D plane-stress finite elements
+    and draws the stress with principal directions (blue tension, red compression), then removes
+    material by SIMP topology optimization (Andreassen et al. 2011, top88, with its Heaviside
+    projection) to the fraction kept, and reports mass, deflection, peak stress, safety factor
+    on yield, overall stiffness and stiffness per kg against the solid slab. The shape opens in
+    PartForge as a hobby-grade plate (`#c=…&g=hobby`) for the usual checks.
+  - **"Stronger with less material" — what the numbers say.** Under a fixed load, no: removing
+    material never makes a linear-elastic structure stiffer, and a test holds that. What removal
+    buys is stiffness per kilogram — at the medium setting 1.10× (bridge, deck on top), 1.27×
+    (deck below), 1.28× (bracket), 1.38× (beam) against a plate thinned to the same mass, which
+    scores exactly 1.00×. Under self-weight the answer changes, and the page optimizes for it
+    (design-dependent load, Bruyneel & Duysinx 2005): a 40 m × 8 m chromoly bridge carrying 2 MN
+    against ~98 MN of its own weight came out 4.4× stiffer overall than the solid slab with 32 %
+    of the material, peak stress 8.5 MPa against 14.5; allowed 60 %, it kept 37 % — more added
+    more weight than stiffness. Largest single-point deflection still rose (2.2 → 4.0 mm): the
+    deck now spans between hangers. The page says all three things.
+  - **Validated:** a bar in tension matches F·L/(E·A) to 1e-9; a cantilever at L/H = 10
+    converges monotonically to Timoshenko beam theory, within 1 % at 16 elements through the
+    depth; compliance never falls as material is removed; symmetric bridges deflect
+    symmetrically (one node, not the whole pad, holds horizontally — the first version clamped
+    and came out lopsided); self-weight sums to the weight; the exported plate's area is the
+    measured shape's; the materials are `FLIGHT_MATERIALS`' own E, density and yield. The plate
+    renders in the headless engine at the expected volume.
+  - **Limits, stated on the page:** 2D, linear-elastic, one static load case; **no buckling**
+    (the slender red struts an optimizer makes are what buckles first), fatigue, joints or code
+    load combinations. The coarse setting is a preview (default bridge 1.06× per kg); a coarser
+    mesh (16 through the depth) lost members and scored 0.43×, so it is not offered, and any run
+    scoring under 1.00× per kg says the shape is worse than a thinned plate. A run that loses its
+    connections (a tiny load against self-weight: a 40 m beam under 100 kN kept 8 % and deflected
+    198 m) is reported as "no usable shape" and cannot be exported — detected, not fixed.
+  - **Tests:** `tests/load-map.test.mjs` (9 checks, ~15 s, in the node:test section) on the
+    solver extracted unedited from the page's TOPO block; `tests/harness/load-map.mjs` drives
+    Map → Remove → Open in Chromium at 320, 768 and 1280 px (scope notice on the first screen,
+    44 px targets, no sideways scroll, the app's links) and runs in `tests/run.mjs` after the
+    study page. `node tests/run.mjs`: 775 flight-module assertions, 34 `node:test` checks, 61
+    headless checks, both rendered pages — all green.
+
 ## Open, with numbers
 
 1. **The SPEC part batch re-renders the part.** For containment and joint checks the SPEC
@@ -508,11 +568,12 @@ persistence paths survive a reload beyond the "Welcome back" slot.
 
 ## How to pick this up
 
-    node tests/run.mjs                      # 775 flight-module assertions + 25 node:test + 53 headless checks + the rendered study page; ~13 s; must be green before any commit
+    node tests/run.mjs                      # 775 flight-module assertions + 34 node:test + 61 headless checks + both rendered pages; ~60 s; must be green before any commit
     cd headless && npm install              # once; then `node build.mjs` after any index.html change the drift guard flags
     cd headless && npm run test:parity      # headless vs browser verdicts + eval answers on their own (~6 s; also in run.mjs)
     node tools/db/embed.mjs                 # after editing data/tables/*.json
     cd tests/harness && npm i playwright && node server.mjs 8765 &   # then the probes above
     cd tests/harness && node engine-study.mjs                          # the study page as rendered (~5 s; also in run.mjs when Playwright is installed)
+    cd tests/harness && node load-map.mjs                              # the Load map run end to end in a browser (~20 s; also in run.mjs)
 
 Every commit is pushed to both the working branch and `main`; GitHub Pages serves `main`.
