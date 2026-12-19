@@ -43,6 +43,7 @@ export const ROOTS = [
   'measurementReport', 'reportText', 'firstPartName', 'b64e',
   // talking to a model the way the app does: endpoints, the request shape, the first user turn, the reply parser
   'PROVIDERS', 'ENDPOINTS', 'endpointKind', 'endpointNeedsKey', 'activeSystemPrompt', 'contextLine', 'parseCode', 'apiHttpError', 'errorDetail', 'modelIdBare',
+  'evalLoad', 'LOAD_CHECKS', 'BOLT_GRADES', 'FLUID_PROPERTIES', 'flightLoadChecksTable',
 ];
 // Provided by prelude.mjs instead of extracted: the browser-only edges.
 export const SHIMS = ['poolRender', 'renderSCAD', 'setOverlay', 'toast', '$'];

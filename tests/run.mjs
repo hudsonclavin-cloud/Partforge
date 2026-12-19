@@ -60,7 +60,7 @@ for(const t of ['flight-eng.test.mjs', 'flight-cmm.test.mjs', 'flight-decl.test.
   const hl = path.join(here, '..', 'headless');
   if(fs.existsSync(path.join(hl, 'node_modules', 'openscad-wasm'))){
     console.log('\n===== headless: drift guard, envelope, refusals, joints, MCP over HTTP, provider check, parity with the browser, eval answers =====');
-    const r = spawnSync(process.execPath, ['--test', '--test-reporter=spec', ...['api', 'http', 'http-trust-proxy', 'llm', 'parity', 'eval-truth'].map(t => path.join(hl, 'test', t + '.test.mjs'))], { stdio: 'inherit', cwd: hl });
+    const r = spawnSync(process.execPath, ['--test', '--test-reporter=spec', ...['api', 'http', 'http-trust-proxy', 'llm', 'doctrine', 'parity', 'eval-truth'].map(t => path.join(hl, 'test', t + '.test.mjs'))], { stdio: 'inherit', cwd: hl });
     if(r.status !== 0) failed++;
   } else console.log('\n===== headless: SKIPPED — run `npm install` in headless/ to test it (and to check core.gen.mjs has not drifted from index.html) =====');
 }
