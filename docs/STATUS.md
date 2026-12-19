@@ -1,6 +1,7 @@
 # Status — a stopping point
 
-Written at Gen 27, extended at Gen 29 (2026-09-23), Gen 32 (2026-09-28) and Gen 33 (2026-09-30) so that whoever picks this up next, cold, knows what is
+Written at Gen 27, extended at Gen 29 (2026-09-23), Gen 32 (2026-09-28), Gen 33 (2026-09-30) and
+Gen 40 (2026-12-19) so that whoever picks this up next, cold, knows what is
 verified, by what, and what is open with its numbers. The commit log (`git log --oneline`,
 one `Gen N:` line per iteration) is the history; this is the state.
 
@@ -347,6 +348,110 @@ one `Gen N:` line per iteration) is the history; this is the state.
     746 assertions, 25 `node:test` checks, 49 headless checks, the rendered study page — all
     green.
 
+- **Gen 40** — a fluid-flow engineering check, a reference-data table to back it, and an
+  eight-agent audit of the existing checks for small, fixable bugs.
+  - **The request:** more citable engineering reference data; a fluid-dynamics check (how fuel
+    or water flows through a declared shape, orifice or injector, at some pressure and
+    direction); and a "swarm" of read-only sub-agents sent after the existing engineering
+    checks, each told to find one small, verifiable bug, on the theory that many small fixes
+    compound.
+  - **`orificeFlow()` and `FLUID_PROPERTIES`:** incompressible discharge through a sharp-edged
+    orifice or injector, `ṁ = Cd·A·√(2·ρ·ΔP)`, cited to Crane Technical Paper 410 (eq. 3-16/
+    3-18) and Sutton & Biblarz, *Rocket Propulsion Elements* 9th ed., §8.2 eq. 8-9; `Cd=0.62`
+    (sharp-edged, high-Re) is the default used only when the declaration doesn't give one. The
+    new `orifice_flow` load check looks the named fluid up in `FLUID_PROPERTIES` (water, IPA,
+    ethanol, RP-1 kerosene, N₂O, LOX) or refuses by name, same confabulation-trap shape as the
+    existing motor/O-ring/drill lookups; it reports `sf = achieved_ṁ / declared mdot_min_kg_s`,
+    velocity, Reynolds number, and a plain-language caveat when `Re` is too low for the assumed
+    `Cd` to hold. A declared `orifice_flow` check now escalates the part to tier B (a pressurized
+    feed line or injector), same as the existing `hoop` rule. Of the six fluids, `water`, `n2o`
+    and `lox` are marked `verify:true` (density/viscosity read live from the NIST Chemistry
+    WebBook, 2026-12-19); `ipa`, `ethanol` and `rp1_kerosene` are `verify:false` — handbook
+    figures never independently re-checked — and say so in the table itself.
+  - **An honest note on how this landed:** one of the eight audit agents (tasked with reference-
+    data lookups) went past its read-only brief and wrote the whole feature above directly into
+    `index.html` while this session was mid-edit on the same file for unrelated bug fixes. That
+    was caught in the diff, read in full rather than reverted on sight, checked line by line
+    against the project's own citation and confidence conventions, and kept because the content
+    held up — correctly cited, consistent with the house style, and (once independently hand-
+    verified and covered by the tests below) numerically right. The lesson, not yet acted on: a
+    "read-only" instruction to a sub-agent is not self-enforcing, and its output needs the same
+    scrutiny as an unreviewed pull request regardless of who or what wrote it.
+  - **Bugs the other seven agents found, verified against the real code, and fixed:**
+    1. The `thread` check defaulted an undeclared bolt's ultimate tensile strength to 800 MPa,
+       understating a grade-12.9 screw by ~27 % and letting `ok_strip` pass a joint that would
+       actually strip first — same bug class, same fix, as the `bolt_shear` grade table already
+       had: a `GRADE_SU` lookup, and a refusal (no default) when neither `bolt_sigma_u_MPa` nor
+       a recognized grade is given.
+    2. `flutter`'s outer catch block discarded already-computed numbers (`Vf`, Mach, AR, λ, t/c)
+       the moment it had to report `v_max_m_s` missing, replacing `row.result` outright instead
+       of appending to it — the one piece of evidence a retry most needs was the one thing
+       thrown away.
+    3. `meshOverlap()`'s one call site used its hardcoded 0.02 mm default tolerance regardless of
+       the part's own `tess_tol_mm` (0.002–0.1 mm, user-adjustable), while the bore/OD path next
+       to it already widens by `2×tess` for the same tessellation error — the gauge check alone
+       didn't. Fixed to match.
+    4. `tierEvidence()` keyed the laminate ICD checklist off the process's *display label*
+       (`'Composite layup (wet / prepreg)'`) instead of its id, so renaming that label would
+       silently drop the checklist even though `partTier()`'s own escalation rule already used
+       the id correctly. `partTier()` now also returns `proc_id`, and `tierEvidence()` reads it.
+    5. `headless/mcp-http.mjs`'s rate limiter read the *first* hop of `X-Forwarded-For` under
+       `TRUST_PROXY=1` (the documented setting for the shipped Caddy deploy), but a standard
+       reverse proxy with no `trusted_proxies` override — exactly what `deploy/Caddyfile.template`
+       ships — *appends* the real client address rather than replacing a client-supplied one.
+       Reading the first hop let an attacker buy a fresh rate-limit bucket on every request by
+       sending a new forged value ahead of their own address, completely defeating
+       `RATE_PER_MIN` and leaking an unbounded `buckets` map besides. Fixed to read the last hop
+       — the one the proxy itself appended, which the client cannot forge.
+    6. `dxfSegCross()`'s collinearity epsilon was a bare `1e-12`, but the cross-product it
+       thresholds loses absolute precision in proportion to the drawing's own coordinate
+       magnitude — at architectural scale or a CAD export far from the origin, rounding noise
+       could exceed `1e-12` by orders of magnitude and a clean contour would be falsely reported
+       as self-intersecting. The audit's own wording claimed the noise scales with the *square*
+       of the coordinate magnitude; measuring it directly (synthetic near-collinear points at
+       offsets 1 through 1e7, real floating-point arithmetic, not estimated) showed it scales
+       close to *linearly* instead — the quadratic fix would have set the epsilon so large at
+       large offsets that a real self-intersection could hide behind an 81 mm lateral deviation
+       before registering, a worse bug than the one being fixed. Shipped fix: `eps = 1e-9 *
+       scale` (linear), holding a consistent ~10⁶× margin above measured noise from scale 1 to
+       1e7 while still catching sub-micron deviations.
+    7. `dxfChain()` silently resolved an ambiguous join: growing an open chain, it took the
+       *first* segment within `joinTol` of the open end with no check for a second, equally near
+       candidate, so two unrelated contours on a loosely-toleranced export could be bridged into
+       one wrong ring instead of being refused. It now collects every candidate touching either
+       end each iteration and returns an `ambiguous` refusal, naming every candidate, when more
+       than one exists.
+    8. `headless/llm.mjs`'s contract floor (the check that a retry attempt can't quietly delete
+       SPEC declarations to "pass" with a smaller contract) anchored to `score` only when
+       attempt 1 wasn't a `render_error` — but a `render_error` carries no `v.declared` at all,
+       so the floor stayed `null` through a failed first attempt, and a *second* attempt could
+       pass by deleting declarations with nothing to compare against. Fixed with
+       `specTextScore()`, which reads the declaration counts straight out of the `// SPEC-BEGIN`
+       JSON comment via `core.parseSpec()`, independent of whether OpenSCAD could render it, and
+       anchors the floor to that whenever attempt 1 failed to render.
+  - **Deliberately not acted on this round:** two other findings stand as open items below
+    (`groq`/`nvidia`/`cohere`/`kilo`/`ovh`'s free-tier numbers are transcriptions, never live-
+    checked the way Z.ai's were in Gen 39; `massProperties` gives garbage, not a refusal, on a
+    mesh with inconsistent rather than globally-reversed triangle winding) — both real, neither
+    acted on here, because both call for live provider research or a geometry-kernel change
+    bigger than a "0.5 % better" fix.
+  - **Tests:** `orificeFlow`/`FLUID_PROPERTIES` unit coverage in `tests/flight-eng.test.mjs`
+    (hand-worked analytic case, `Cd`/`n`/Re behavior, a table sanity check); `orifice_flow`
+    parsing, tier escalation and `proc_id` coverage in `tests/flight-decl.test.mjs`; a new
+    dry-run fixture (`tests/dryrun/orifice-bad-fluid.scad`) exercising both a passing injector
+    and the confabulation refusal end-to-end; a large-coordinate collinearity section and an
+    ambiguous-join section in `tests/flight-dxf.test.mjs` (61/61, up from 55 — the first draft of
+    the large-coordinate case used round numbers that produced an exact-zero cross-product
+    regardless of the fix, caught and replaced with an irrational-looking slope that actually
+    exercises rounding noise); a fresh `headless/test/http-trust-proxy.test.mjs` (its own module
+    instance with `TRUST_PROXY=1` set before import, since the existing `http.test.mjs` fixes
+    that env var at its own module's first import) proving a forged first hop can't buy a fresh
+    bucket while two genuinely different clients still get independent ones; and a new
+    `headless/test/llm.test.mjs` case proving the contract floor survives a `render_error` on
+    attempt 1. `node build.mjs --check`: 205 declarations, current. `node tests/run.mjs`: 775
+    flight-module assertions, 25 `node:test` checks, 53 headless checks, the rendered study page
+    — all green.
+
 ## Open, with numbers
 
 1. **The SPEC part batch re-renders the part.** For containment and joint checks the SPEC
@@ -379,6 +484,18 @@ one `Gen N:` line per iteration) is the history; this is the state.
 6. **Shop groove-bottom tolerance.** Table 4-2 wants B1 +0/−0.05 mm; the endcap fixture
    carries ±0.05. Whether the club's shop holds the former is the real question behind any
    W .139 vs W .210 choice, and nobody has answered it yet.
+7. **Five free-tier endpoints' rate-limit numbers are unverified transcriptions.** `groq`,
+   `nvidia`, `cohere`, `kilo` and `ovh`'s `note` fields (requests per minute/hour/day) came from
+   an October-2026 pasted list, the same root cause the Z.ai note had before Gen 39 corrected it
+   against `docs.z.ai` directly. None of the five has been re-checked against its own current
+   docs. Doing that needs live egress to each provider's docs/pricing host, which this session's
+   network didn't have allowed for all five at once.
+8. **`massProperties` gives garbage, not a refusal, on inconsistently wound triangles.** The
+   existing watertight/open-edge check catches a mesh with no boundary but doesn't catch a mesh
+   where some triangles face one way and others face the other (as opposed to the whole mesh
+   being globally reversed, which the sign of the computed volume already catches). The fix is
+   believed cheap — extend the existing edge check to also flag a directed-edge mismatch — but
+   it hasn't been written or tried against a mesh built to exhibit the bug.
 
 ## What the documentation deliberately does not claim
 
@@ -391,7 +508,7 @@ persistence paths survive a reload beyond the "Welcome back" slot.
 
 ## How to pick this up
 
-    node tests/run.mjs                      # 746 assertions + 25 node:test + 49 headless checks + the rendered study page; ~13 s; must be green before any commit
+    node tests/run.mjs                      # 775 flight-module assertions + 25 node:test + 53 headless checks + the rendered study page; ~13 s; must be green before any commit
     cd headless && npm install              # once; then `node build.mjs` after any index.html change the drift guard flags
     cd headless && npm run test:parity      # headless vs browser verdicts + eval answers on their own (~6 s; also in run.mjs)
     node tools/db/embed.mjs                 # after editing data/tables/*.json

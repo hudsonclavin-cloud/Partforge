@@ -137,6 +137,15 @@ export async function providerCheck(conn, { grade = 'hobby', prompt, design = tr
 // The best candidate is the first that passes, else the one with fewest failures above the floor.
 // ---------------------------------------------------------------------------------------------
 const declaredScore = (v) => v && v.declared ? Object.values(v.declared).reduce((a, b) => a + b, 0) : 0;
+// A render error carries no `v.declared` — the mesh was never built, so partforge.mjs's check()
+// never ran declarationCounts(). But the SPEC comment block is ordinary text, and parses on its
+// own without rendering anything; use that to still anchor the contract floor on attempt 1 when
+// it fails to render, rather than letting the floor silently re-anchor on whichever LATER attempt
+// renders first. Without this, a model could "fix" a render error by also deleting declarations,
+// and that attempt's own (already-reduced) count would set the floor instead of being caught
+// below it — the exact gaming pattern the floor exists to catch, reached through a render error
+// on attempt 1 instead of a passing one.
+const specTextScore = (code) => { const s = core.parseSpec(code); return s ? s.parts.length + s.joints.length + s.rules.length + s.layout.length + s.profile.length : 0; };
 
 export async function design(conn, prompt, { grade = 'hobby', maxRetries, onAttempt } = {}){
   const t0 = performance.now(), system = systemFor(grade), attempts = [];
@@ -161,8 +170,9 @@ export async function design(conn, prompt, { grade = 'hobby', maxRetries, onAtte
     const env = await check(code, { grade, timeoutMs: 180000 });
     const v = env.value || {};
     const score = declaredScore(v);
-    if(floor === null && v.verdict !== 'render_error') floor = score;
-    const below = floor !== null && score < floor;
+    const floorScore = v.verdict === 'render_error' ? specTextScore(code) : score;
+    if(floor === null) floor = floorScore;
+    const below = floor !== null && floorScore < floor;
     const a = { n, verdict: env.refusal ? env.refusal.code : v.verdict, fails: (v.fails || []).length, first_fail: (v.fails || [])[0] ? v.fails[0].split(':')[0] : null,
       declared: score, below_floor: below, ms: r.ms, tokens_out: r.tokens_out };
     attempts.push(a); onAttempt && onAttempt(a);
@@ -175,7 +185,7 @@ export async function design(conn, prompt, { grade = 'hobby', maxRetries, onAtte
     const retry = v.verdict === 'render_error'
       ? `The code did not render. The OpenSCAD engine said:\n${v.error}\n\nFix it and return the FULL corrected file.`
       : v.retry_prompt || 'Fix the failures and return the FULL corrected file.';
-    messages.push({ role: 'user', content: below ? retry + `\n\nThis version declares less than your first one (${score} checks against ${floor}). Restore every declaration; removing one does not fix the part.` : retry });
+    messages.push({ role: 'user', content: below ? retry + `\n\nThis version declares less than your first one (${floorScore} checks against ${floor}). Restore every declaration; removing one does not fix the part.` : retry });
   }
   const passed = !!(best && best.a.verdict === 'pass');
   const ms = Math.round(performance.now() - t0);

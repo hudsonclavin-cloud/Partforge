@@ -25,14 +25,23 @@ const PORT = +(process.env.PORT || 8787), HOST = process.env.HOST || '127.0.0.1'
 const TOKEN = process.env.PARTFORGE_TOKEN || '';
 const MAX_BODY = 1 << 20, MAX_QUEUE = +(process.env.MAX_QUEUE || 4), MAX_TIMEOUT_S = 200;
 // Per-client budget: RATE_PER_MIN calls a minute per client address (0 = off). Behind a reverse
-// proxy on the same machine, set TRUST_PROXY=1 so the client is X-Forwarded-For's first hop and
-// not the proxy itself; the header is ignored otherwise, since anyone can send it.
+// proxy on the same machine, set TRUST_PROXY=1 so the client is read from X-Forwarded-For instead
+// of the proxy's own loopback address; the header is ignored otherwise, since anyone can send it.
+// A standard reverse proxy (Caddy's reverse_proxy included, with no trusted_proxies/header_up
+// override — exactly what ../deploy/Caddyfile.template ships) APPENDS the real client address to
+// whatever X-Forwarded-For a client already sent, rather than replacing it: "attacker, real-ip".
+// Reading the FIRST entry therefore reads attacker-controlled text, not the proxy's own finding —
+// a client sending a fresh random value on every request gets a fresh rate-limit bucket every
+// time, defeating RATE_PER_MIN entirely (and leaking unbounded buckets between idle sweeps). The
+// LAST entry is the one the proxy itself appended and the client cannot forge.
 const RATE_PER_MIN = +(process.env.RATE_PER_MIN ?? 30), TRUST_PROXY = process.env.TRUST_PROXY === '1';
 const buckets = new Map();
 function clientOf(req){
   const peer = req.socket.remoteAddress || '';
-  if(TRUST_PROXY && /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(peer) && req.headers['x-forwarded-for'])
-    return String(req.headers['x-forwarded-for']).split(',')[0].trim();
+  if(TRUST_PROXY && /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(peer) && req.headers['x-forwarded-for']){
+    const hops = String(req.headers['x-forwarded-for']).split(',').map(s => s.trim()).filter(Boolean);
+    if(hops.length) return hops[hops.length - 1];
+  }
   return peer;
 }
 function overBudget(client){

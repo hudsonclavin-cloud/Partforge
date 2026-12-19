@@ -60,6 +60,9 @@ const capped = parseFlight(block({ ...BASE, critical: Array.from({ length: 40 },
 check('entries per category capped at 24', capped.critical.length, 24);
 const bigCircle = parseFlight(block({ ...BASE, holes: [{ ...BASE.holes[0], n: 200 }] }));
 check('a 200-hole bolt circle is refused', bigCircle.holes.length, 0);
+const withOrifice = parseFlight(block({ ...BASE, loads: [...BASE.loads, { check: 'orifice_flow', name: 'injector', fluid: 'n2o', dP_MPa: 1.5, d_mm: 1.2, n: 12, mdot_min_kg_s: 0.45 }] }));
+check('an orifice_flow load check is not dropped', withOrifice.loads.length, 2);
+check('its check id survives', withOrifice.loads[1].check, 'orifice_flow');
 
 console.log('== tolerance provenance ==');
 check('cited with a reference stays "source"', [f.od[0].tol_src, f.od[0].tol_ref], ['source', 'ISO 286 H7 at 120-180'], deep);
@@ -102,6 +105,8 @@ check('plain machined aluminium is tier A', T({}).tier, 'A');
 check('tier A gets a manufacturing sheet', T({}).doc, 'manufacturing sheet');
 check('a hoop check makes it tier B', T({ loads: [{ check: 'hoop', name: 'case', P_MPa: 6.9, ri_mm: 27, t_mm: 1.5, sf_min: 2 }] }).tier, 'B');
 ok('and says why', T({ loads: [{ check: 'hoop', name: 'case', P_MPa: 6.9, ri_mm: 27, t_mm: 1.5, sf_min: 2 }] }).why, has('hoop'), 'a reason naming the hoop check');
+check('an orifice_flow check makes it tier B', T({ loads: [{ check: 'orifice_flow', name: 'injector', fluid: 'n2o', dP_MPa: 1.5, d_mm: 1.2, n: 12, mdot_min_kg_s: 0.45 }] }).tier, 'B');
+ok('and says why', T({ loads: [{ check: 'orifice_flow', name: 'injector', fluid: 'n2o', dP_MPa: 1.5, d_mm: 1.2, n: 12, mdot_min_kg_s: 0.45 }] }).why, has('injector'), 'a reason naming the injector/feed-line check');
 check('a laminate material is tier B', T({ material: 'CF-laminate' }).tier, 'B');
 check('composite layup is tier B', T({ process: 'composite_layup' }).tier, 'B');
 check('declared pressure is tier B', T({ hazard: 'pressure' }).tier, 'B');
@@ -130,6 +135,14 @@ ok('a laminate asks for the layup schedule', ev({ material: 'CF-laminate' }), ha
 ok('a laminate asks for coupons', ev({ material: 'CF-laminate' }), has('coupon'), 'a coupon-data line');
 ok('no duplicate lines', ev({ hazard: 'pressure', material: 'CF-laminate' }), (l) => l.length === new Set(l).size, 'every line unique');
 check('a plain tier-A part still gets the three common items', tierEvidence(T({})).length, 3);
+check('partTier carries the process id alongside its display name', T({ process: 'composite_layup' }).proc_id, 'composite_layup');
+// Regression: tierEvidence used to key the laminate checklist off the PROCESS'S DISPLAY NAME
+// (t.proc === 'Composite layup (wet / prepreg)'), not its id — so renaming that label in
+// FLIGHT_PROCESSES would silently drop "Laminate schedule"/"Cure cycle"/"Coupon data"/"NDE" from
+// a composite part's generated ICD with nothing failing. It is keyed off proc_id now; prove a
+// label the real table has never used still gets the full checklist as long as proc_id matches.
+ok('composite evidence survives a process display-name rename', tierEvidence({ hazard: 'none', mat_kind: null, proc: 'some renamed label', proc_id: 'composite_layup' }), has('laminate schedule'), 'a laminate-schedule line keyed off proc_id, not the label');
+ok('a non-composite process with an unrelated label gets no laminate evidence', tierEvidence({ hazard: 'none', mat_kind: null, proc: 'Composite layup (wet / prepreg)', proc_id: 'cnc_lathe' }), (l) => !has('laminate schedule')(l), 'no laminate-schedule line when proc_id does not say composite_layup');
 
 console.log('== code lint ==');
 const GOOD = 'tess_tol = 0.01; // t\nfunction fn_tol(d, tol=tess_tol) = max(24, ceil(180 / acos(1 - min(0.5, 2*tol/d))));\ncylinder(d=10, h=5, $fn=fn_tol(10));\n';

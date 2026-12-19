@@ -18,7 +18,7 @@ function block(name, exportsLine){
 const build = path.join(here, '.build');
 fs.mkdirSync(build, { recursive: true });
 fs.writeFileSync(path.join(build, 'flight-eng.js'), block('ENG',
-  'export { massProperties, jacobiEigen3, isa, hoopStress, flutterVelocity, threadCheck, boltShear, parseThreadSize, tensileStressArea_mm2, fnFor, chordalDeviation, openscadFragments, FLIGHT_MATERIALS, FLIGHT_PROCESSES, ISA_LAYERS, ISA_BASE_P, METRIC_COARSE_PITCH, UN_MAJOR_IN, ENGAGEMENT_RULE };'));
+  'export { massProperties, jacobiEigen3, isa, hoopStress, flutterVelocity, threadCheck, boltShear, orificeFlow, parseThreadSize, tensileStressArea_mm2, fnFor, chordalDeviation, openscadFragments, FLIGHT_MATERIALS, FLIGHT_PROCESSES, FLUID_PROPERTIES, ISA_LAYERS, ISA_BASE_P, METRIC_COARSE_PITCH, UN_MAJOR_IN, ENGAGEMENT_RULE };'));
 fs.writeFileSync(path.join(build, 'flight-cmm.js'), block('CMM',
   'export { buildMeshIndex, rayHits, pointInside, meshOverlap, solidsTouch, measureBore, measureHoles, measureExtent, measureOD, revolveProfile, measureRevolve };'));
 // The doctrine is a template literal inside flightSystemPrompt(), not a marked block: the tests
@@ -30,7 +30,7 @@ fs.writeFileSync(path.join(build, 'flight-cmm.js'), block('CMM',
   fs.writeFileSync(path.join(build, 'flight-doctrine.js'), 'export const FLIGHT_SYSTEM_DOCTRINE = ' + JSON.stringify(html.slice(open_, close)) + ';\n');
 }
 fs.writeFileSync(path.join(build, 'flight-dxf.js'), block('DXF',
-  'export { dxfParse, dxfProfile, dxfToScad, dxfArcPoints, dxfArea, dxfDecimate, dxfChain, dxfExtents, DXF_UNITS };'));
+  'export { dxfParse, dxfProfile, dxfToScad, dxfArcPoints, dxfArea, dxfDecimate, dxfChain, dxfSegCross, dxfSelfIntersects, dxfExtents, DXF_UNITS };'));
 fs.writeFileSync(path.join(build, 'flight-db.js'), block('DB',
   'export { FLIGHT_DB_DATA, dbAirframeRows, dbMotorRows, dbMotorPerfRows, dbAirframes, dbMotors, dbMotorPerf, dbFit, dbMaterialThermal, dbFitThermal, dbDesignFactors, dbPickORing, dbPickDrill, dbPickStock, dbBoreMm, dbHints, dbSummary, dbRows, dbCredits };'));
 fs.writeFileSync(path.join(build, 'flight-decl.js'), block('DECL',
@@ -60,7 +60,7 @@ for(const t of ['flight-eng.test.mjs', 'flight-cmm.test.mjs', 'flight-decl.test.
   const hl = path.join(here, '..', 'headless');
   if(fs.existsSync(path.join(hl, 'node_modules', 'openscad-wasm'))){
     console.log('\n===== headless: drift guard, envelope, refusals, joints, MCP over HTTP, provider check, parity with the browser, eval answers =====');
-    const r = spawnSync(process.execPath, ['--test', '--test-reporter=spec', ...['api', 'http', 'llm', 'parity', 'eval-truth'].map(t => path.join(hl, 'test', t + '.test.mjs'))], { stdio: 'inherit', cwd: hl });
+    const r = spawnSync(process.execPath, ['--test', '--test-reporter=spec', ...['api', 'http', 'http-trust-proxy', 'llm', 'parity', 'eval-truth'].map(t => path.join(hl, 'test', t + '.test.mjs'))], { stdio: 'inherit', cwd: hl });
     if(r.status !== 0) failed++;
   } else console.log('\n===== headless: SKIPPED — run `npm install` in headless/ to test it (and to check core.gen.mjs has not drifted from index.html) =====');
 }

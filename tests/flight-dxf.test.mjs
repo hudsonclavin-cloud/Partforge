@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { dxfParse, dxfProfile, dxfToScad, dxfArcPoints, dxfArea, dxfDecimate, dxfExtents, DXF_UNITS } from './.build/flight-dxf.js';
+import { dxfParse, dxfProfile, dxfToScad, dxfArcPoints, dxfArea, dxfDecimate, dxfChain, dxfSegCross, dxfSelfIntersects, dxfExtents, DXF_UNITS } from './.build/flight-dxf.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fx = n => readFileSync(join(here, 'fixtures', 'dxf', n + '.dxf'), 'utf8');
@@ -115,6 +115,46 @@ console.log('== the OpenSCAD it emits ==');
   const neg = dxfToScad(dxfProfile(fx('crosses-axis-mm'), { layer: 'PROFILE' }), { name: 'p', mode: 'revolve' });
   ok('and a profile that crosses the axis is warned about, since rotate_extrude refuses it', neg, s => /negative X and rotate_extrude\(\) will not accept/.test(s), '');
   ok('dxfToScad on a failed read returns null rather than half a file', dxfToScad(dxfProfile(fx('plate-unitless'), { layer: 'PROFILE' }), {}), v => v === null, '');
+}
+
+console.log('== large-coordinate collinearity (the fixed-epsilon regression) ==');
+{
+  // At ordinary mm-scale drawings a flat 1e-12 threshold was fine, but each coordinate
+  // subtraction (q[1]-p[1] etc.) in dxfSegCross's orientation test loses absolute precision in
+  // proportion to the coordinate's own magnitude — a part drawn millions of units from the DXF
+  // origin (a common CAD export quirk) is a case real files hit. Three points placed on one exact
+  // line (slope 0.370123456789, an irrational-looking spacing so the subtraction is not a clean
+  // round number) but offset 10,000,000 units from the origin — the regime the old flat 1e-12
+  // used to misclassify as "not collinear" purely from rounding noise, which this file measured
+  // at ~1e-8 there, four orders of magnitude above the old threshold.
+  const slope = 0.370123456789, off = 1e7 + Math.PI;
+  const onLine = (t) => [off + t, off * 0.001 + t * slope];
+  const a = onLine(0), b = onLine(12.3), c = onLine(24.7);
+  ok('three collinear points at a 10,000,000-unit offset are not reported as crossing', dxfSegCross(a, b, b, c), v => v === false, String(dxfSegCross(a, b, b, c)));
+  const bigRing = [onLine(0), onLine(12.3), onLine(24.7), [onLine(24.7)[0], onLine(24.7)[1] + 10], [onLine(0)[0], onLine(0)[1] + 10]];
+  ok('a clean large-offset contour with a collinear run is not a false self-intersection', dxfSelfIntersects(bigRing), x => x === false, JSON.stringify(dxfSelfIntersects(bigRing)));
+  // A real crossing well outside the rounding-noise band (a 5-unit lateral offset, vs. ~1e-8
+  // noise) must still be caught at the same large offset.
+  ok('a real crossing is still caught at a 10,000,000-unit offset', dxfSegCross(onLine(0), onLine(24.7), [onLine(12.3)[0], onLine(0)[1]], [onLine(12.3)[0], onLine(24.7)[1] + 5]), v => v === true, '');
+}
+
+console.log('== dxfChain refuses an ambiguous join instead of silently bridging it ==');
+{
+  // Two UNRELATED open chains whose endpoints both land within joinTol of the same point — e.g.
+  // two similar profiles exported on the same layer with a loose join tolerance. The old code
+  // took the first match it found in segment order and silently merged them into one wrong ring;
+  // it must now refuse by name instead.
+  const tol = 0.1;
+  const seg1 = [[0, 0], [10, 0], [10, 10], [0, 10]];        // open square missing its 4th side, near (0,0) and (0,10)
+  const seg2 = [[0, 10.05], [5, 15], [0, 19.95]];           // a second open chain whose ends both sit within tol of seg1's open ends
+  const closer = [[0, 0.02], [0, 9.98]];                    // a THIRD open segment near both of seg1's ends too, so there are 2 candidates
+  const amb = dxfChain([{ pts: seg1, closed: false, type: 'LINE' }, { pts: seg2, closed: false, type: 'LINE' }, { pts: closer, closed: false, type: 'LINE' }], tol);
+  ok('an ambiguous join is reported, not silently bridged', amb.ambiguous, a => a.length > 0, JSON.stringify(amb));
+  ok('and names it as ambiguous with coordinates, not a generic error', amb.ambiguous[0], m => /ambiguous/.test(m) && /\(/.test(m), amb.ambiguous[0]);
+  // The ordinary, unambiguous case (exactly one fixture test above already covers this via the
+  // loose-segments DXF file) must still chain cleanly with no ambiguity reported.
+  const clean = dxfChain([{ pts: [[0, 0], [10, 0]], closed: false, type: 'LINE' }, { pts: [[10, 0], [10, 10]], closed: false, type: 'LINE' }, { pts: [[10, 10], [0, 10]], closed: false, type: 'LINE' }, { pts: [[0, 10], [0, 0]], closed: false, type: 'LINE' }], tol);
+  ok('an unambiguous set of segments still chains into one ring', clean, r => r.ambiguous.length === 0 && r.rings.length === 1 && r.open.length === 0, JSON.stringify(clean));
 }
 
 console.log('== helpers ==');

@@ -26,6 +26,17 @@ const SCRIPTS = {
   stubborn: [FLOATING],
   shy: ['I would make a square plate with a hole.', PLATE],
   dropper: [twoPart('plate();'), twoPart('plate();', false), twoPart('plate(); boss();')],
+  // Attempt 1 declares the full SPEC (2 parts, 1 joint) but main() has an unbalanced brace, so
+  // the OpenSCAD engine itself refuses it — a render_error, which carries no v.declared. Attempt
+  // 2 "fixes" the syntax but also drops the SPEC entirely (the same code the plain dropper's
+  // attempt 2 uses, which is already proven elsewhere in this file to render and pass). The
+  // contract floor must still come from attempt 1's SPEC text, read independently of whether it
+  // rendered, so attempt 2's drop is caught — not silently re-anchored on attempt 2 itself.
+  dropperAfterRenderError: [
+    fence('// PART: plate with boss\n// SPEC-BEGIN\n// {"parts":[{"name":"plate","size_mm":[40,40,5]},{"name":"boss","size_mm":[12,12,9]}],"joints":[{"a":"boss","b":"plate","overlap_mm":1}]}\n// SPEC-END\n$fn = 48;\nmodule plate(){ difference(){ cube([40,40,5]); translate([20,20,-1]) cylinder(d=6.6,h=7); } }\nmodule boss(){ translate([20,20,4]) difference(){ cylinder(d=12,h=9); translate([0,0,-1]) cylinder(d=6.6,h=11); } }\nmodule main(){ plate(); boss(); \n// unbalanced brace below is deliberate\nmain();'),
+    twoPart('plate();', false),
+    twoPart('plate(); boss();'),
+  ],
 };
 let busyCalls = 0;
 const seen = [];
@@ -126,6 +137,17 @@ test('design: the contract floor — deleting a declaration to pass is never the
   assert.equal(a3.verdict, 'pass'); assert.equal(a3.below_floor, false);
   assert.equal(r.value.chosen, 3, 'the honest pass is chosen, not the one that dropped its SPEC');
   const told = seen.filter(x => x.body.model === 'dropper' && x.body.messages).pop().body.messages.at(-1).content;
+  assert.match(told, /declares less than your first one/);
+});
+
+test('design: the contract floor survives a render error on attempt 1', { timeout: 240000 }, async () => {
+  const r = await llm.design(llm.resolve({ base, key: 'k', model: 'dropperAfterRenderError' }), 'a plate with a boss', { grade: 'hobby' });
+  const [a1, a2, a3] = r.value.attempts;
+  assert.equal(a1.verdict, 'render_error', 'attempt 1 never renders, so it carries no v.declared');
+  assert.equal(a2.verdict, 'pass'); assert.equal(a2.below_floor, true, 'attempt 2 renders but drops the SPEC that attempt 1 declared as text, even though attempt 1 itself never rendered');
+  assert.equal(a3.verdict, 'pass'); assert.equal(a3.below_floor, false);
+  assert.equal(r.value.chosen, 3, 'the honest pass is chosen, not the one that dropped its SPEC right after the render error');
+  const told = seen.filter(x => x.body.model === 'dropperAfterRenderError' && x.body.messages).pop().body.messages.at(-1).content;
   assert.match(told, /declares less than your first one/);
 });
 

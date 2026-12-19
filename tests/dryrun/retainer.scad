@@ -57,7 +57,7 @@
 //      "force_N":20000,"plate_t_mm":14.0,"sf_min":2.0,
 //      "grade":"8.8","shear_plane":"shank","inputs_src":"user"},
 //     {"check":"thread","name":"M6 into 6061-T6 centering ring","size":"M6",
-//      "engagement_mm":12.0,"internal_material":"6061-T6","inputs_src":"default"}
+//      "engagement_mm":12.0,"internal_material":"6061-T6","grade":"8.8","inputs_src":"default"}
 //   ],
 //   "mfg":{
 //     "stock":"160 mm dia × 16 mm 6061-T6 round plate or sawn from 160 mm round bar",

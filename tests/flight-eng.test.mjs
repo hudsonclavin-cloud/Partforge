@@ -335,6 +335,52 @@ function reverseWinding(mesh) {
 }
 
 // ---------------------------------------------------------------------------
+// 9. orificeFlow — incompressible orifice/injector discharge, Crane TP-410 /
+//    Sutton & Biblarz §8.2: mdot = Cd·A·sqrt(2·rho·dP). Checked against a
+//    hand-worked case and against the table's own analytic identities.
+// ---------------------------------------------------------------------------
+{
+  // Water through a single Ø2 mm sharp-edged (Cd 0.62) orifice at 1.0 MPa:
+  // A = pi/4 * 2^2 = 3.14159 mm^2 = 3.14159e-6 m^2; dP = 1e6 Pa.
+  // mdot = 0.62 * 3.14159e-6 * sqrt(2 * 998.21 * 1e6) = 0.62 * 3.14159e-6 * 44654.7 ≈ 0.08700 kg/s
+  const r1 = E.orificeFlow({ dP_MPa: 1.0, d_mm: 2, rho_kg_m3: 998.21, mu_Pa_s: 1.0016e-3, n: 1 });
+  check('orificeFlow: default Cd is the sharp-edge textbook value', r1.Cd_used, 0.62, 0, 'abs');
+  check('orificeFlow: mdot_kg_s matches the hand-worked case', r1.mdot_kg_s, 0.0870, 0.01);
+  check('orificeFlow: Q_Lpm = mdot/rho * 60000', r1.Q_Lpm, r1.mdot_kg_s / 998.21 * 60000, 1e-9);
+  check('orificeFlow: v_m_s = mdot/(rho*A) for n=1', r1.v_m_s, r1.mdot_per_orifice_kg_s / (998.21 * r1.A_mm2 * 1e-6), 1e-9);
+  check('orificeFlow: at this size/dP/fluid the flow is in the high-Re sharp-edge plateau', r1.Cd_valid_regime, true);
+  const r12 = E.orificeFlow({ dP_MPa: 1.0, d_mm: 2, rho_kg_m3: 998.21, mu_Pa_s: 1.0016e-3, n: 12 });
+  check('orificeFlow: n orifices multiply mdot_kg_s linearly', r12.mdot_kg_s, r1.mdot_kg_s * 12, 1e-6);
+  check('orificeFlow: n does not change the per-orifice velocity', r12.v_m_s, r1.v_m_s, 1e-9);
+  const rNoMu = E.orificeFlow({ dP_MPa: 1.0, d_mm: 2, rho_kg_m3: 998.21, n: 1 });
+  check('orificeFlow: Re is null without a viscosity', rNoMu.Re === null, true);
+  check('orificeFlow: the regime flag is null, not falsely "valid", without a viscosity', rNoMu.Cd_valid_regime === null, true);
+  // A tiny, low-pressure orifice pushes Re below the sharp-edge plateau (Crane TP-410 / White §6.8):
+  // the function must say so rather than silently keep crediting Cd 0.62.
+  const rLowRe = E.orificeFlow({ dP_MPa: 0.001, d_mm: 0.2, rho_kg_m3: 998.21, mu_Pa_s: 1.0016e-3, n: 1 });
+  check('orificeFlow: a small, low-ΔP orifice drops below the sharp-edge Re floor', rLowRe.Cd_valid_regime, false);
+  check('orificeFlow: a declared Cd overrides the 0.62 default', E.orificeFlow({ dP_MPa: 1.0, d_mm: 2, rho_kg_m3: 998.21, Cd: 0.98, n: 1 }).Cd_used, 0.98, 0, 'abs');
+}
+
+// ---------------------------------------------------------------------------
+// 10. FLUID_PROPERTIES — table sanity, same shape rules as FLIGHT_MATERIALS:
+//     every row has positive density and viscosity, a stated state, and a
+//     source; verify:true rows are the ones actually fetched live.
+// ---------------------------------------------------------------------------
+{
+  const needFluid = ['water', 'ipa', 'ethanol', 'rp1_kerosene', 'n2o', 'lox'];
+  check('fluids: all 6 ids present', needFluid.every(k => E.FLUID_PROPERTIES[k]), true);
+  let badF = 0;
+  for (const [id, fl] of Object.entries(E.FLUID_PROPERTIES)) {
+    if (!(fl.rho_kg_m3 > 0 && fl.mu_Pa_s > 0 && typeof fl.state === 'string' && fl.state.length > 0 && typeof fl.src === 'string' && typeof fl.name === 'string' && typeof fl.verify === 'boolean')) { badF++; console.error('bad fluid entry', id); }
+  }
+  check('fluids: fields sane', badF, 0, 0, 'abs');
+  check('water is live-verified (NIST)', E.FLUID_PROPERTIES.water.verify, true);
+  check('water density is physically sane for ~20 °C liquid water', E.FLUID_PROPERTIES.water.rho_kg_m3 > 995 && E.FLUID_PROPERTIES.water.rho_kg_m3 < 1000, true);
+  check('ipa/ethanol/rp1_kerosene are recall, not fetched', [E.FLUID_PROPERTIES.ipa.verify, E.FLUID_PROPERTIES.ethanol.verify, E.FLUID_PROPERTIES.rp1_kerosene.verify].every(v => v === false), true);
+}
+
+// ---------------------------------------------------------------------------
 // report
 // ---------------------------------------------------------------------------
 const w = [Math.max(...rows.map(r => r.name.length)), 16, 16, 8];

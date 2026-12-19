@@ -47,5 +47,21 @@
   "expect": {
    "fails": []
   }
+ },
+ {
+  "name": "orifice-bad-fluid",
+  "file": "orifice-bad-fluid.scad",
+  "request": "The passing retainer-fixed geometry, plus two orifice_flow load checks that exercise the fluid-dynamics check in isolation: one real fluid (n2o, in the table) and one made-up fluid id the model invented.",
+  "model": "hand-authored test fixture, not an LLM transcript",
+  "date": "2026-12-19",
+  "what_happened": "This is a deliberate regression fixture for the orifice_flow engineering check, in the same spirit as the Z9000 confabulation trap in flight-db.test.mjs: a fluid id that is not in FLUID_PROPERTIES must be refused by name, exactly like an unknown bolt grade or an unknown reference-data part number, rather than silently assumed from the model's training data.",
+  "expect": {
+   "fails": [
+    "Engineering check \"oxidizer injector \u2014 made-up fluid\" could not be evaluated"
+   ],
+   "contains": [
+    "fluid \"super_oxidizer_9000\" is not in the table"
+   ]
+  }
  }
 ]

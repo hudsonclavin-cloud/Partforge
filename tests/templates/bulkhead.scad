@@ -35,7 +35,7 @@
 //            {"name":"groove OD wall NO-GO","module":"gauge_groove_nogo_od","expect":"blocked","why":"groove OD wall not above 132.88"},
 //            {"name":"groove depth NO-GO","module":"gauge_groove_nogo_depth","expect":"blocked","why":"groove floor not deeper than 2.00 (squeeze stays above 22 %)"}],
 //  "loads":[{"check":"bolt_shear","name":"U-bolt recovery shock","size":"1/4-20","grade":"A2-70","n":2,"force_N":5000,"plate_t_mm":12.7,"sf_min":2.0,"inputs_src":"default"},
-//           {"check":"thread","name":"terminal block screws","size":"#8-32","engagement_mm":10,"internal_material":"6061-T6","sf_min":2.0,"inputs_src":"default"}],
+//           {"check":"thread","name":"terminal block screws","size":"#8-32","engagement_mm":10,"internal_material":"6061-T6","grade":"18-8","sf_min":2.0,"inputs_src":"default"}],
 //  "mfg":{"stock":"152.4 mm (6.000 in) 6061-T6 round bar, 45 mm slice per bulkhead",
 //         "finish":"bare or type II clear anodize; seal land and groove 0.8 um Ra (32 uin) max with a circular lay",
 //         "heat_treat":"none",
