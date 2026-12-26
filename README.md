@@ -829,6 +829,25 @@ connections is reported as unusable and cannot be exported. Tests: `tests/load-m
 (the solver against closed forms and the page's claims) and `tests/harness/load-map.mjs` (the page
 run end to end in Chromium), both in `node tests/run.mjs`.
 
+## Featherweight (a puzzle: the same load, less material)
+
+**[`featherweight.html`](featherweight.html)** (live at `/Partforge/featherweight.html` once this branch is
+published). Eight flat parts, among them a shelf bracket, a wall hook, a footbridge and a beam whose load can sit
+on either side. Cut or add material on a grid. The page solves the shape after every stroke with the Load map's
+solver and says whether it still holds. **Trim** removes what is not working. It only polishes the idea it is
+given, so a better idea ends lighter.
+
+It exists because the lightest shape is not something one press of a button finds: over the eight parts, longer
+computer searches ended 8 to 26% lighter than Trim on the full plate, and separate searches ended on different
+shapes. [`crowd/README.md`](crowd/README.md) has the rules, the scores to beat, the server that re-checks
+answers, how a partner game can pay a timed boost for a good one
+([contract](crowd/BOOST-CONTRACT.md)), and the test that decides whether people add anything a computer would not
+have found. No person has played it yet, so that is **unknown**.
+
+It is the Load map's model with the Load map's limits: flat, linear, **no buckling**, no fasteners, no layer
+strength. The solver, the rules and the puzzles are written into the page by `node crowd/build.mjs`; the drift
+guard is in `tests/featherweight.test.mjs`, and `tests/harness/featherweight.mjs` plays the page in Chromium.
+
 ## Engine Design Study (educational, separate from flight-part readiness)
 
 **[`engine-study.html`](engine-study.html)** (live at `/Partforge/engine-study.html`) is a

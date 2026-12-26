@@ -2,3 +2,5 @@
 node_modules/
 /package.json
 /package-lock.json
+# what the puzzle server writes: the attempts log and its lock (crowd/README.md)
+/crowd/data/

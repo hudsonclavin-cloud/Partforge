@@ -1,0 +1,174 @@
+{
+ "v": 1,
+ "what": "random bold ideas, each finished by Trim: node crowd/bots.mjs --random",
+ "puzzles": {
+  "first-shelf": {
+   "rules": "feather-1",
+   "best": 4.65,
+   "runs": [
+    4.65,
+    4.766,
+    4.766,
+    4.883
+   ],
+   "evals_per_run": 6000,
+   "evals": [
+    6053,
+    6009,
+    6064,
+    6069
+   ],
+   "ideas": 229,
+   "beat_bot": 63,
+   "bot": 6.045,
+   "search_best": 4.65
+  },
+  "shelf-bracket": {
+   "rules": "feather-1",
+   "best": 18.693,
+   "runs": [
+    18.693,
+    19.53,
+    21.622,
+    21.622
+   ],
+   "evals_per_run": 6000,
+   "evals": [
+    6153,
+    6278,
+    6484,
+    6946
+   ],
+   "ideas": 40,
+   "beat_bot": 12,
+   "bot": 23.297,
+   "search_best": 18.414
+  },
+  "wall-hook": {
+   "rules": "feather-1",
+   "best": 4.352,
+   "runs": [
+    4.352,
+    4.352,
+    4.352,
+    4.352
+   ],
+   "evals_per_run": 6000,
+   "evals": [
+    6238,
+    6180,
+    6138,
+    6190
+   ],
+   "ideas": 79,
+   "beat_bot": 0,
+   "bot": 4.352,
+   "search_best": 4.018
+  },
+  "l-bracket": {
+   "rules": "feather-1",
+   "best": 36.855,
+   "runs": [
+    36.855,
+    38.88,
+    40.5,
+    42.12
+   ],
+   "evals_per_run": 6000,
+   "evals": [
+    6277,
+    6429,
+    6114,
+    6114
+   ],
+   "ideas": 65,
+   "beat_bot": 11,
+   "bot": 43.335,
+   "search_best": 34.425
+  },
+  "footbridge": {
+   "rules": "feather-1",
+   "best": 34020,
+   "runs": [
+    34020,
+    34020,
+    34560,
+    34830
+   ],
+   "evals_per_run": 6000,
+   "evals": [
+    6249,
+    6023,
+    6445,
+    6042
+   ],
+   "ideas": 66,
+   "beat_bot": 13,
+   "bot": 36720,
+   "search_best": 32670
+  },
+  "two-way-beam": {
+   "rules": "feather-1",
+   "best": 291.6,
+   "runs": [
+    291.6,
+    294.3,
+    332.1,
+    332.1
+   ],
+   "evals_per_run": 6000,
+   "evals": [
+    6479,
+    6220,
+    6082,
+    6139
+   ],
+   "ideas": 53,
+   "beat_bot": 6,
+   "bot": 337.5,
+   "search_best": 291.6
+  },
+  "camera-arm": {
+   "rules": "feather-1",
+   "best": 8.392,
+   "runs": [
+    8.392,
+    8.839,
+    8.928,
+    9.196
+   ],
+   "evals_per_run": 6000,
+   "evals": [
+    6103,
+    6405,
+    6019,
+    6446
+   ],
+   "ideas": 76,
+   "beat_bot": 17,
+   "bot": 10.357,
+   "search_best": 7.678
+  },
+  "cable-window": {
+   "rules": "feather-1",
+   "best": 38.07,
+   "runs": [
+    38.07,
+    38.475,
+    38.475,
+    38.475
+   ],
+   "evals_per_run": 6000,
+   "evals": [
+    6400,
+    6151,
+    6156,
+    6033
+   ],
+   "ideas": 110,
+   "beat_bot": 1,
+   "bot": 38.475,
+   "search_best": 33.21
+  }
+ }
+}

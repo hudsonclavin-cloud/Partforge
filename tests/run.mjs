@@ -79,8 +79,9 @@ for(const t of ['flight-eng.test.mjs', 'flight-cmm.test.mjs', 'flight-decl.test.
     if(g.status === 0) found = inPaths([g.stdout.trim()]);
   }
   // The Load map page too (tests/harness/load-map.mjs, about 20 s): Map → Remove → Open, run in
-  // a browser at phone, tablet and desktop widths, and the app's links to it.
-  if(found) for(const [script, what] of [['engine-study.mjs', 'the Engine Design Study page'], ['load-map.mjs', 'the Load map page, run end to end']]){
+  // a browser at phone, tablet and desktop widths, and the app's links to it. And the Featherweight page
+  // (tests/harness/featherweight.mjs, about 10 s).
+  if(found) for(const [script, what] of [['engine-study.mjs', 'the Engine Design Study page'], ['load-map.mjs', 'the Load map page, run end to end'], ['featherweight.mjs', 'the Featherweight page, played with and without a puzzle server']]){
     console.log(`\n===== rendered: ${what} in Chromium at 320–1280 px =====`);
     const r = spawnSync(process.execPath, [path.join(harness, script)], { stdio: 'inherit', cwd: harness,
       env: { ...process.env, NODE_PATH: [found, process.env.NODE_PATH].filter(Boolean).join(path.delimiter) } });

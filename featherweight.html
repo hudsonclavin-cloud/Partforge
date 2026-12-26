@@ -1,0 +1,1594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0d1117">
+<meta name="description" content="Featherweight: cut a bracket, hook or bridge as light as it can be while it still holds its load. Every shape is checked with the same finite element solver as the PartForge Load map.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1117'/%3E%3Cpath d='M5 24h22M8 24l8-14 8 14M12 17h8' fill='none' stroke='%23e8833a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<title>Featherweight — PartForge</title>
+<!-- A puzzle page. The rules are crowd/engine.mjs, the board is crowd/ui.mjs, and the solver is the TOPO block
+     of load-map.html; `node crowd/build.mjs` puts all three between the FEATHER markers, so this stays one
+     file that opens from disk. Do not edit between the markers. With ?server=https://... the page asks that
+     server for puzzles and sends it finished shapes (crowd/BOOST-CONTRACT.md); without it nothing leaves the page. -->
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2129; --border:#2d333b;
+    --text:#e6edf3; --dim:#9aa4af; --accent:#e8833a; --accent2:#f0a35e; --good:#3fb950; --warn:#d29922; --bad:#ff7b72;
+    --g-ink:var(--text);--g-dim:var(--dim);--g-line:#3a424d;--g-panel:#0f141a;--g-accent:var(--accent);--g-on-accent:#111;--g-good:var(--good);--g-bad:var(--bad);--g-empty:#1d242d;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  a{color:var(--accent2)}
+  header{display:flex;align-items:center;gap:12px;padding:6px 16px;border-bottom:1px solid var(--border);background:var(--panel)}
+  header a{font-weight:700;color:var(--text);text-decoration:none;display:inline-flex;align-items:center;min-height:44px}
+  header a span{color:var(--accent)} header a.side{font-weight:400;color:var(--accent2);margin-left:auto}
+  main{max-width:980px;margin:0 auto;padding:18px 16px 56px;display:grid;gap:16px}
+  h1{font-size:26px;line-height:1.2} h2{font-size:17px;margin-bottom:6px}
+  p{max-width:72ch} .dim{color:var(--dim)}
+  #scope{border:1px solid rgba(210,153,34,.55);background:rgba(210,153,34,.10);border-radius:10px;padding:10px 14px}
+  #list{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px}
+  #list button{flex:0 0 auto;min-height:44px;padding:4px 14px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font:inherit;cursor:pointer;text-align:left}
+  #list button[aria-current=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+  #list button small{display:block;color:var(--dim);font-size:12.5px;line-height:1.3}
+  .card{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+  .btn{background:var(--panel);border:1px solid var(--border);color:var(--text);border-radius:8px;min-height:44px;padding:0 14px;font:inherit;cursor:pointer}
+  .btn:disabled{opacity:.5} :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  output{overflow-wrap:anywhere}
+  #note{overflow-wrap:anywhere;min-width:0}
+  ul{padding-left:20px}
+</style>
+</head>
+<body>
+<header><a href="index.html">Part<span>Forge</span></a><a class="side" href="load-map.html">Load map</a></header>
+<main>
+  <div><h1>Featherweight</h1>
+  <p class="dim">Make each part as light as you can while it still holds its load. The Trim button removes what is not working. It only polishes the idea you give it, so to beat the bot you need a better idea.</p></div>
+  <div id="scope"><strong>A computer model of a flat part, not a tested part.</strong> It checks stress and bending under the loads shown. It does not check buckling, screws, layer strength, creep or impact.</div>
+  <p id="served" class="dim" hidden>This page uses a puzzle server. Shapes you send are kept and published for research under a random id, without your name. <button class="btn" id="next">Next puzzle</button></p>
+  <nav id="list" aria-label="Puzzles"></nav>
+  <section class="card"><h2 id="title"></h2><p class="dim" id="about"></p><div id="board" style="margin-top:10px"></div></section>
+  <section class="card"><h2>Your best on this part</h2><output id="mine">Nothing yet.</output>
+    <div class="row"><button class="btn" id="load">Load my best</button><button class="btn" id="copy">Copy result code</button><button class="btn" id="send" hidden>Send for checking</button><span class="dim" id="note" role="status"></span></div>
+    <p class="dim" style="margin-top:10px">A result code holds only the puzzle name and the shape. Check one with <code>node crowd/verify.mjs CODE --accept</code>: it solves the shape again on a finer mesh and, if it is lighter than the shape on record, adds it to the library.</p></section>
+</main>
+<script>
+'use strict';
+/* FEATHER-BEGIN */
+/* TOPO-BEGIN */
+// ---------------------------------------------------------------------------
+// 2D plane-stress finite elements and SIMP topology optimization.
+// Element: 4-node bilinear square, side h (mm), thickness t (mm), E in MPa, so displacements are
+// in mm, forces in N, compliance in N·mm. Node numbering column-major from the top-left, as in
+// top88 (Andreassen et al. 2011): node(ix, iy) = (nely+1)·ix + iy, iy = 0 on the top edge; y is
+// positive UP in the element, so a downward load is a negative y force.
+// ---------------------------------------------------------------------------
+const TOPO_MATERIALS = {
+  // Values copied from index.html FLIGHT_MATERIALS (tests/load-map.test.mjs holds them equal).
+  '6061-T6':   { name: 'Aluminum 6061-T6', E_GPa: 68.9, nu: 0.33, den: 2.70, sy: 276 },
+  '7075-T6':   { name: 'Aluminum 7075-T6', E_GPa: 71.7, nu: 0.33, den: 2.81, sy: 503 },
+  '304':       { name: 'Stainless 304 (annealed)', E_GPa: 193, nu: 0.29, den: 8.00, sy: 215 },
+  '4130-N':    { name: 'Chromoly 4130, normalized', E_GPa: 205, nu: 0.29, den: 7.85, sy: 435 },
+  'Ti-6Al-4V': { name: 'Titanium Ti-6Al-4V (Grade 5), annealed', E_GPa: 113.8, nu: 0.34, den: 4.43, sy: 880 },
+  'PA12-SLS':  { name: 'PA12 nylon, SLS (EOS PA 2200)', E_GPa: 1.65, nu: 0.40, den: 0.93, sy: 48 },
+};
+
+// Element stiffness for E = 1, unit thickness, any square size (top88, eq. 7 and its listing).
+function topoKE(nu){
+  const k = [1/2 - nu/6, 1/8 + nu/8, -1/4 - nu/12, -1/8 + 3*nu/8, -1/4 + nu/12, -1/8 - nu/8, nu/6, 1/8 - 3*nu/8];
+  const ix = [[0,1,2,3,4,5,6,7],[1,0,7,6,5,4,3,2],[2,7,0,5,6,3,4,1],[3,6,5,0,7,2,1,4],
+              [4,5,6,7,0,1,2,3],[5,4,3,2,1,0,7,6],[6,3,4,1,2,7,0,5],[7,2,1,4,3,6,5,0]];
+  const KE = new Float64Array(64);
+  for(let a = 0; a < 8; a++) for(let b = 0; b < 8; b++) KE[a*8 + b] = k[ix[a][b]] / (1 - nu*nu);
+  return KE;
+}
+
+function topoMesh(nelx, nely, h){
+  const nel = nelx * nely, nn = (nelx + 1) * (nely + 1), ndof = 2 * nn;
+  const node = (ix, iy) => (nely + 1) * ix + iy;
+  const edof = new Int32Array(nel * 8);
+  let bw = 0;
+  for(let ex = 0; ex < nelx; ex++) for(let ey = 0; ey < nely; ey++){
+    const e = ex * nely + ey;
+    const TL = node(ex, ey), BL = node(ex, ey + 1), BR = node(ex + 1, ey + 1), TR = node(ex + 1, ey);
+    const d = [2*BL, 2*BL+1, 2*BR, 2*BR+1, 2*TR, 2*TR+1, 2*TL, 2*TL+1];
+    for(let a = 0; a < 8; a++) edof[e*8 + a] = d[a];
+    bw = Math.max(bw, Math.max(...d) - Math.min(...d));
+  }
+  return { nelx, nely, h, nel, nn, ndof, edof, bw, node };
+}
+
+// Symmetric banded Cholesky, upper storage A[i·(bw+1) + (j−i)], j ≥ i. Fixed dofs become identity rows.
+function topoSolve(mesh, Ee, KE, F, fixed){
+  const { ndof: n, bw, edof, nel } = mesh, w = bw + 1;
+  const A = new Float64Array(n * w);
+  for(let e = 0; e < nel; e++){
+    const s = Ee[e]; if(s === 0) continue;
+    for(let a = 0; a < 8; a++){
+      const i = edof[e*8 + a];
+      for(let b = 0; b < 8; b++){ const j = edof[e*8 + b]; if(j >= i) A[i*w + (j - i)] += s * KE[a*8 + b]; }
+    }
+  }
+  const f = Float64Array.from(F);
+  for(let i = 0; i < n; i++) if(fixed[i]){
+    for(let j = 0; j <= bw && i + j < n; j++) A[i*w + j] = 0;
+    for(let k = Math.max(0, i - bw); k < i; k++) A[k*w + (i - k)] = 0;
+    A[i*w] = 1; f[i] = 0;
+  }
+  for(let i = 0; i < n; i++){
+    const kLo = Math.max(0, i - bw);
+    for(let j = i; j <= Math.min(n - 1, i + bw); j++){
+      let s = A[i*w + (j - i)];
+      for(let k = Math.max(kLo, j - bw); k < i; k++) s -= A[k*w + (i - k)] * A[k*w + (j - k)];
+      if(j === i){ if(!(s > 0)) throw new Error('the structure is not held: it can move without resisting (check the supports)'); A[i*w] = Math.sqrt(s); }
+      else A[i*w + (j - i)] = s / A[i*w];
+    }
+  }
+  const y = new Float64Array(n);
+  for(let i = 0; i < n; i++){ let s = f[i]; for(let k = Math.max(0, i - bw); k < i; k++) s -= A[k*w + (i - k)] * y[k]; y[i] = s / A[i*w]; }
+  const u = new Float64Array(n);
+  for(let i = n - 1; i >= 0; i--){ let s = y[i]; for(let j = i + 1; j <= Math.min(n - 1, i + bw); j++) s -= A[i*w + (j - i)] * u[j]; u[i] = s / A[i*w]; }
+  return u;
+}
+
+/* A load case. preset ∈ bridge_top | bridge_bottom | cantilever | mbb | bar.
+   span_mm × depth_mm domain, resolution = elements through the depth. Loads and supports are
+   spread over a short pad of nodes, because a single-node point load has no finite stress. */
+function topoProblem({ preset, span_mm, depth_mm, load_N, resolution = 28 }){
+  // resolution = elements through the depth. The band of the stiffness matrix, and so the solve
+  // time, depends on the depth count only, and members need several elements across to come out
+  // crisp, so the mesh is sized from the depth and the span follows.
+  const nely = Math.max(2, Math.round(resolution));
+  const h = depth_mm / nely;
+  const nelx = Math.max(4, Math.min(480, Math.round(span_mm / h)));
+  const mesh = topoMesh(nelx, nely, h);
+  const { node, nel, ndof } = mesh;
+  const fixed = new Uint8Array(ndof), F = new Float64Array(ndof), passive = new Uint8Array(nel);
+  const loadNodes = new Set(), supportNodes = new Set();
+  const pad = Math.max(1, Math.round(nelx / 40));
+  const fix = (nd, dx, dy) => { if(dx) fixed[2*nd] = 1; if(dy) fixed[2*nd + 1] = 1; supportNodes.add(nd); };
+  const spread = (nodes, Fx, Fy) => {
+    // consistent nodal loads for a uniform line load: end nodes take half shares
+    const wts = nodes.map((_, i) => (i === 0 || i === nodes.length - 1) && nodes.length > 1 ? 0.5 : 1);
+    const sw = wts.reduce((a, b) => a + b, 0);
+    nodes.forEach((nd, i) => { F[2*nd] += Fx * wts[i] / sw; F[2*nd + 1] += Fy * wts[i] / sw; loadNodes.add(nd); });
+  };
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  const deckRows = Math.max(1, Math.round(nely / 16));
+  if(preset === 'bridge_top' || preset === 'bridge_bottom'){
+    const top = preset === 'bridge_top';
+    for(let ex = 0; ex < nelx; ex++) for(let r = 0; r < deckRows; r++) passive[ex*nely + (top ? r : nely - 1 - r)] = 1;
+    spread(range(0, nelx).map(ix => node(ix, top ? 0 : nely)), 0, -load_N);
+    // Simply supported: both bearing pads hold vertically; ONE node holds horizontally, so the
+    // supports add no clamping and a symmetric load gives a symmetric answer.
+    for(const ix of range(0, pad)) fix(node(ix, nely), 0, 1);
+    for(const ix of range(nelx - pad, nelx)) fix(node(ix, nely), 0, 1);
+    fix(node(0, nely), 1, 1);
+  } else if(preset === 'cantilever'){
+    for(let iy = 0; iy <= nely; iy++) fix(node(0, iy), 1, 1);
+    const mid = Math.round(nely / 2);
+    spread(range(Math.max(0, mid - pad), Math.min(nely, mid + pad)).map(iy => node(nelx, iy)), 0, -load_N);
+  } else if(preset === 'mbb'){
+    // half of a simply supported beam with a centre load: symmetry on the left edge
+    for(let iy = 0; iy <= nely; iy++) fix(node(0, iy), 1, 0);
+    for(const ix of range(nelx - pad, nelx)) fix(node(ix, nely), 0, 1);
+    spread(range(0, pad).map(ix => node(ix, 0)), 0, -load_N / 2);
+  } else if(preset === 'bar'){
+    // a bar pulled along x: rollers on the left edge, one node pinned, uniform traction on the right
+    for(let iy = 0; iy <= nely; iy++) fix(node(0, iy), 1, 0);
+    fix(node(0, nely), 1, 1);
+    spread(range(0, nely).map(iy => node(nelx, iy)), load_N, 0);
+  } else throw new Error('unknown structure ' + preset);
+  return { preset, span_mm, depth_mm, load_N, mesh, fixed, F, passive, loadNodes, supportNodes };
+}
+
+const TOPO_P = 3, TOPO_EMIN = 1e-9;
+function topoStiffness(x, E, p = TOPO_P){ const Ee = new Float64Array(x.length); for(let e = 0; e < x.length; e++) Ee[e] = E * (TOPO_EMIN + (1 - TOPO_EMIN) * Math.pow(x[e], p)); return Ee; }
+
+// Self-weight of a design: each element's weight split equally over its four nodes, downward.
+function topoGravity(prob, x, den_g_cm3, t_mm){
+  const { mesh } = prob, G = new Float64Array(mesh.ndof);
+  const w1 = den_g_cm3 * 1e-6 * mesh.h * mesh.h * t_mm * 9.80665;   // N for a full element
+  for(let e = 0; e < mesh.nel; e++){
+    const we = w1 * x[e];
+    if(!we) continue;
+    for(let a = 1; a < 8; a += 2) G[mesh.edof[e*8 + a]] -= we / 4;
+  }
+  return G;
+}
+
+/* Analyse a design x (0..1 per element): displacements, compliance, element energies. */
+function topoAnalyze(prob, x, { E_MPa, nu, t_mm, gravity = null, p = TOPO_P }){
+  const { mesh } = prob, KE = topoKE(nu);
+  const Ee = topoStiffness(x, E_MPa * t_mm, p);
+  const F = gravity ? prob.F.map((v, i) => v + gravity[i]) : prob.F;
+  const u = topoSolve(mesh, Ee, KE, F, prob.fixed);
+  const ce = new Float64Array(mesh.nel);   // ueᵀ·KE·ue per element, for E·t = 1
+  let c = 0;
+  for(let e = 0; e < mesh.nel; e++){
+    let s = 0;
+    for(let a = 0; a < 8; a++){ const ua = u[mesh.edof[e*8 + a]]; let r = 0; for(let b = 0; b < 8; b++) r += KE[a*8 + b] * u[mesh.edof[e*8 + b]]; s += ua * r; }
+    ce[e] = s; c += Ee[e] * s;
+  }
+  return { u, ce, c, F };
+}
+
+/* Element-centre stresses (MPa) of a design: von Mises and principal stresses with direction. */
+function topoStress(prob, x, u, { E_MPa, nu, p = TOPO_P }){
+  const { mesh } = prob, { nel, edof, h } = mesh;
+  const vm = new Float64Array(nel), s1 = new Float64Array(nel), s2 = new Float64Array(nel), ang = new Float64Array(nel);
+  const D = E_MPa / (1 - nu*nu);
+  const Bx = [-1,0,1,0,1,0,-1,0], By = [0,-1,0,-1,0,1,0,1], Bg = [-1,-1,-1,1,1,1,1,-1];
+  for(let e = 0; e < nel; e++){
+    let ex = 0, ey = 0, g = 0;
+    for(let a = 0; a < 8; a++){ const ua = u[edof[e*8 + a]]; ex += Bx[a] * ua; ey += By[a] * ua; g += Bg[a] * ua; }
+    ex /= 2*h; ey /= 2*h; g /= 2*h;
+    const scale = TOPO_EMIN + (1 - TOPO_EMIN) * Math.pow(x[e], p);
+    const sx = scale * D * (ex + nu*ey), sy = scale * D * (nu*ex + ey), txy = scale * D * (1 - nu) / 2 * g;
+    vm[e] = Math.sqrt(sx*sx - sx*sy + sy*sy + 3*txy*txy);
+    const c = (sx + sy) / 2, r = Math.hypot((sx - sy) / 2, txy);
+    s1[e] = c + r; s2[e] = c - r; ang[e] = 0.5 * Math.atan2(2*txy, sx - sy);
+  }
+  return { vm, s1, s2, ang };
+}
+
+// Density filter weights (top88, ft = 2): H_ij = max(0, rmin − dist), as sparse neighbour lists.
+function topoFilter(mesh, rmin){
+  const { nelx, nely, nel } = mesh, R = Math.ceil(rmin) - 1;
+  const nb = [], wt = [], Hs = new Float64Array(nel);
+  for(let ex = 0; ex < nelx; ex++) for(let ey = 0; ey < nely; ey++){
+    const e = ex * nely + ey, js = [], ws = [];
+    for(let kx = Math.max(0, ex - R); kx <= Math.min(nelx - 1, ex + R); kx++)
+      for(let ky = Math.max(0, ey - R); ky <= Math.min(nely - 1, ey + R); ky++){
+        const w = rmin - Math.hypot(ex - kx, ey - ky);
+        if(w > 0){ js.push(kx * nely + ky); ws.push(w); }
+      }
+    nb[e] = Int32Array.from(js); wt[e] = Float64Array.from(ws); Hs[e] = ws.reduce((a, b) => a + b, 0);
+  }
+  return { nb, wt, Hs };
+}
+const topoApply = (flt, v) => { const out = new Float64Array(v.length); for(let e = 0; e < v.length; e++){ let s = 0; const nb = flt.nb[e], wt = flt.wt[e]; for(let k = 0; k < nb.length; k++) s += wt[k] * v[nb[k]]; out[e] = s / flt.Hs[e]; } return out; };
+const topoApplyT = (flt, v) => { const out = new Float64Array(v.length); for(let e = 0; e < v.length; e++){ const nb = flt.nb[e], wt = flt.wt[e]; for(let k = 0; k < nb.length; k++) out[nb[k]] += wt[k] * v[e] / flt.Hs[e]; } return out; };
+
+/* SIMP with optimality criteria, as top88, with its Heaviside projection (top88 §5.3, after
+   Guest et al. 2004): the filtered density is pushed toward 0 or 1 by a projection whose
+   sharpness β doubles every 25 iterations (or on convergence) up to 16, so the design ends close
+   to black and white and cutting it at 0.5 loses almost nothing. A generator: each step yields
+   the iteration's state, so a page can draw progress and a test can simply drain it. Passive
+   (deck) elements stay solid and count toward the material kept. */
+function* topoOptimize(prob, { volfrac, E_MPa, nu, t_mm, rmin = null, maxIter = 200, tolX = 0.01, move = 0.2, project = true, betaMax = 16, den_g_cm3 = 0 }){
+  const { mesh, passive } = prob, nel = mesh.nel;
+  const nPassive = passive.reduce((a, b) => a + b, 0);
+  if(volfrac * nel < nPassive + 1) throw new Error(`keep at least ${Math.ceil(100 * (nPassive + 1) / nel)}% — the deck alone is that much`);
+  // Filter radius in elements, tied to the depth count: wide enough to stop checkerboards, narrow
+  // enough that a hanger a few elements across can still come out solid.
+  const flt = topoFilter(mesh, rmin || Math.max(1.5, mesh.nely / 14));
+  const xActive = (volfrac * nel - nPassive) / (nel - nPassive);
+  let x = new Float64Array(nel).fill(xActive);
+  for(let e = 0; e < nel; e++) if(passive[e]) x[e] = 1;
+  let beta = 1;
+  const proj = xt => { if(!project) return xt; const o = new Float64Array(nel); const eb = Math.exp(-beta); for(let e = 0; e < nel; e++) o[e] = 1 - Math.exp(-beta * xt[e]) + xt[e] * eb; return o; };
+  const phys = v => { const p = proj(topoApply(flt, v)); for(let e = 0; e < nel; e++) if(passive[e]) p[e] = 1; return p; };
+  // With β > 1 the uniform start projects above the budget; the first OC step restores it.
+  let xPhys = phys(x), change = 1, iter = 0, loopBeta = 0;
+  while(iter < maxIter){
+    iter++; loopBeta++;
+    // Self-weight is a load that depends on the design: weight is linear in density, stiffness
+    // is not, so the sensitivity gains 2·ueᵀ·∂fe/∂x (Bruyneel & Duysinx 2005). Elements whose
+    // weight costs more than their stiffness earns get a positive gradient and are removed.
+    const gravity = den_g_cm3 > 0 ? topoGravity(prob, xPhys, den_g_cm3, t_mm) : null;
+    const { c, ce, u } = topoAnalyze(prob, xPhys, { E_MPa, nu, t_mm, gravity });
+    const Et = E_MPa * t_mm, w1 = den_g_cm3 * 1e-6 * mesh.h * mesh.h * t_mm * 9.80665;
+    const xTilde = topoApply(flt, x);
+    const dx = new Float64Array(nel);
+    for(let e = 0; e < nel; e++) dx[e] = project ? beta * Math.exp(-beta * xTilde[e]) + Math.exp(-beta) : 1;
+    const dcPhys = new Float64Array(nel), dvPhys = new Float64Array(nel);
+    for(let e = 0; e < nel; e++){
+      if(passive[e]) continue;
+      let g = 0;
+      if(w1) for(let a = 1; a < 8; a += 2) g += u[mesh.edof[e*8 + a]] * (-w1 / 4);
+      dcPhys[e] = (-TOPO_P * Et * (1 - TOPO_EMIN) * Math.pow(xPhys[e], TOPO_P - 1) * ce[e] + 2 * g) * dx[e];
+      dvPhys[e] = dx[e];
+    }
+    const dc = topoApplyT(flt, dcPhys), dv = topoApplyT(flt, dvPhys);
+    let dmax = 1; for(let e = 0; e < nel; e++) dmax = Math.max(dmax, -dc[e]);
+    let l1 = 0, l2 = 1e9 * dmax;
+    let xnew;
+    // Bounded bisection: under self-weight the budget can go slack — every element may cost more
+    // load than it adds stiffness — and then the multiplier heads to zero instead of converging.
+    // The design then simply keeps less material than allowed, which is the honest answer.
+    for(let bis = 0; bis < 200 && (l2 - l1) / (l1 + l2) > 1e-4; bis++){
+      const lmid = (l1 + l2) / 2;
+      xnew = new Float64Array(nel);
+      for(let e = 0; e < nel; e++){
+        if(passive[e]){ xnew[e] = 1; continue; }
+        const be = Math.sqrt(Math.max(0, -dc[e]) / (Math.max(dv[e], 1e-30) * lmid));
+        xnew[e] = Math.max(0, Math.max(x[e] - move, Math.min(1, Math.min(x[e] + move, x[e] * be))));
+      }
+      const xp = phys(xnew);
+      if(xp.reduce((a, b) => a + b, 0) > volfrac * nel) l1 = lmid; else l2 = lmid;
+    }
+    change = 0;
+    for(let e = 0; e < nel; e++) change = Math.max(change, Math.abs(xnew[e] - x[e]));
+    x = xnew; xPhys = phys(x);
+    const vol = xPhys.reduce((a, b) => a + b, 0) / nel;
+    yield { iter, c, change, vol, beta, xPhys };
+    if(project && beta < betaMax && (loopBeta >= 25 || change <= tolX)){ beta *= 2; loopBeta = 0; xPhys = phys(x); continue; }
+    if(change <= tolX && (!project || beta >= betaMax)) break;
+  }
+  return xPhys;
+}
+
+// Black-and-white version of a design: what a shop would cut.
+function topoThreshold(prob, xPhys, cut = 0.5){
+  const x = new Float64Array(xPhys.length);
+  for(let e = 0; e < x.length; e++) x[e] = prob.passive[e] || xPhys[e] >= cut ? 1 : 0;
+  return x;
+}
+/* The cut level matters when a member is thinner than the filter: at 0.5 a gray hanger can
+   vanish and leave the deck hanging. Try cut levels from 0.5 down, keep those within 5 points of
+   the material budget, and return the one with the most stiffness per unit of material — the
+   number the page reports — with the cut it used. */
+function topoBestCut(prob, xPhys, { volfrac, E_MPa, nu, t_mm }){
+  let best = null;
+  for(const cut of [0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2]){
+    const x = topoThreshold(prob, xPhys, cut);
+    const kept = x.reduce((a, b) => a + b, 0) / x.length;
+    if(kept > volfrac + 0.05 && best) break;
+    const c = topoAnalyze(prob, x, { E_MPa, nu, t_mm }).c;
+    const score = 1 / (c * kept);
+    if(!best || score > best.score) best = { x, cut, kept, c, score };
+  }
+  return best;
+}
+
+/* The numbers a person asks for, of a black-and-white design: mass, largest deflection of the
+   material that is there, peak von Mises away from the load and support pads, and compliance. */
+function topoMeasure(prob, x, mat, t_mm, withGravity){
+  const E = mat.E_GPa * 1000;
+  const gravity = withGravity ? topoGravity(prob, x, mat.den, t_mm) : null;
+  const a = topoAnalyze(prob, x, { E_MPa: E, nu: mat.nu, t_mm, gravity });
+  const st = topoStress(prob, x, a.u, { E_MPa: E, nu: mat.nu });
+  const { mesh } = prob, near = new Uint8Array(mesh.nel), solidNode = new Uint8Array(mesh.nn);
+  const special = new Set([...prob.loadNodes, ...prob.supportNodes]);
+  let defl = 0, peak = 0, area = 0;
+  for(let e = 0; e < mesh.nel; e++){
+    if(x[e] < 0.5) continue;
+    area++;
+    for(let a2 = 0; a2 < 8; a2 += 2){ const nd = mesh.edof[e*8 + a2] / 2; solidNode[nd] = 1; if(special.has(nd)) near[e] = 1; }
+  }
+  for(let nd = 0; nd < mesh.nn; nd++) if(solidNode[nd]) defl = Math.max(defl, Math.hypot(a.u[2*nd], a.u[2*nd + 1]));
+  for(let e = 0; e < mesh.nel; e++) if(x[e] >= 0.5 && !near[e]) peak = Math.max(peak, st.vm[e]);
+  const mass_kg = area * mesh.h * mesh.h * t_mm * mat.den * 1e-6;
+  const work = a.F.reduce((s, f, i) => s + f * a.u[i], 0);   // = compliance, the stiffness measure
+  return { area_frac: area / mesh.nel, mass_kg, defl_mm: defl, peak_MPa: peak, sf: peak > 0 ? mat.sy / peak : Infinity, compliance: work, u: a.u, stress: st };
+}
+
+/* An OpenSCAD plate of the black-and-white design, one square per run of solid elements in a
+   row, extruded to the thickness, in the app's hobby-grade file contract. */
+function topoToScad(prob, x, t_mm, title){
+  const { mesh } = prob, { nelx, nely, h } = mesh, f = v => +v.toFixed(3);
+  const runs = [];
+  for(let ey = 0; ey < nely; ey++){
+    let start = -1;
+    for(let ex = 0; ex <= nelx; ex++){
+      const solid = ex < nelx && x[ex * nely + ey] >= 0.5;
+      if(solid && start < 0) start = ex;
+      if(!solid && start >= 0){ runs.push([start, nely - 1 - ey, ex - start]); start = -1; }
+    }
+  }
+  // The SPEC size is the shape's own bounding box: the optimizer may leave a corner of the domain empty.
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for(const [ex, ey, n] of runs){ x0 = Math.min(x0, ex); x1 = Math.max(x1, ex + n); y0 = Math.min(y0, ey); y1 = Math.max(y1, ey + 1); }
+  const W = f((x1 - x0) * h), H = f((y1 - y0) * h);
+  for(const r of runs){ r[0] -= x0; r[1] -= y0; }
+  return `// PART: ${title}
+// KIND: mechanical
+// NOTE: generated by PartForge Load map from a ${nelx} x ${nely} element SIMP topology optimization; the outline is stepped at the element size (${f(h)} mm) — smooth it before cutting
+// NOTE: the optimizer checked stiffness under one load case only; it did not check buckling of any strut — check every member in compression
+// SPEC-BEGIN
+// {"name":"${title.replace(/"/g, '')}","size_mm":[${W},${H},${f(t_mm)}],"parts":[{"name":"plate","role":"lightened plate","size_mm":[${W},${H},${f(t_mm)}]}],"joints":[]}
+// SPEC-END
+cell = ${f(h)}; // element size of the optimization mesh (mm)
+thick = ${f(t_mm)}; // plate thickness (mm)
+// --- end parameters ---
+module plate(){
+  linear_extrude(height = thick) union(){
+${runs.map(([ex, ey, n]) => `    translate([${f(ex * h)}, ${f(ey * h)}]) square([${f(n * h)}, cell]);`).join('\n')}
+  }
+}
+module main(){ plate(); }
+main();
+`;
+}
+
+
+// crowd/engine.mjs — the rules of Featherweight, the "make it lighter" game.
+//
+// One file, used unchanged by the page (crowd/build.mjs inlines it), the server that decides whether a
+// submission earns a boost, the bots that set the scores to beat, and the tests. Nobody trusts a score the
+// page sends: the server runs evaluate() again on the cells.
+//
+// A puzzle is a flat plate cut from a grid of nx × ny square cells. The player keeps or removes cells. A
+// shape counts when, for every load case,
+//   - it is one piece, joined edge to edge (cells that touch only at a corner are not a joint: in the
+//     finite element model such a contact is a hinge of zero width, and in plastic it is nothing);
+//   - the average stress in every cell away from the pads is at most yield / limits.sf;
+//   - no kept point moves more than limits.defl_mm.
+// The score is the weight in grams, and lower is better.
+//
+// [certain]  linear elastic plane stress on bilinear squares, the same solver as load-map.html (its TOPO
+//            block, which tests/load-map.test.mjs checks against closed forms).
+// [likely]   averaging the stress over a cell. The highest single-element stress at an inside corner has no
+//            limit as the mesh is refined, so it cannot be a score. The cell average settles: on a trimmed
+//            cantilever it went 3.53, 3.67, 3.71, 3.73, 3.75 MPa for 1, 2, 3, 4, 6 elements per cell.
+// NOT CHECKED: buckling, holes and fasteners, layer adhesion, creep, impact, anything out of the plane.
+
+const FEATHER_RULES = 'feather-1';   // change when evaluate() can give a different answer for the same cells
+
+/* Cells are a Uint8Array in row order (y first from the top): cells[y*nx + x]. */
+const cellsFromMask = p => { const c = new Uint8Array(p.nx * p.ny); for(let i = 0; i < c.length; i++) c[i] = p.mask[Math.floor(i / p.nx)][i % p.nx] === 'x' ? 0 : 1; return c; };
+function checkPuzzle(p){
+  const bad = m => { throw new Error(`puzzle ${p && p.id}: ${m}`); };
+  if(!p || p.game !== 'feather') bad('not a feather puzzle');
+  if(!(Number.isInteger(p.nx) && Number.isInteger(p.ny) && p.nx >= 4 && p.ny >= 4 && p.nx * p.ny <= 1200)) bad('grid out of range');
+  if(!Array.isArray(p.mask) || p.mask.length !== p.ny || p.mask.some(r => r.length !== p.nx || /[^.#x]/.test(r))) bad('mask must be ny rows of nx characters from . # x');
+  if(!/^[a-z0-9-]{1,40}$/.test(p.id)) bad('id must be small letters, digits and dashes, as in a result code');
+  if(!Object.hasOwn(TOPO_MATERIALS, p.material)) bad(`unknown material ${p.material}`);
+  if(!p.limits || ![p.cell_mm, p.t_mm, p.limits.sf, p.limits.defl_mm].every(v => Number.isFinite(v) && v > 0) || p.limits.sf < 1) bad('sizes and limits must be positive');
+  if(!Array.isArray(p.supports) || !Array.isArray(p.loads) || !p.supports.length || !p.loads.length) bad('needs supports and loads');
+  if(p.loads.some(ls => !Array.isArray(ls) || !ls.some(l => l.Fx || l.Fy))) bad('every load case must push');
+  for(const q of [...p.supports, ...p.loads.flat()]) checkPad(p, q, bad);
+  return p;
+}
+/* A pad over cells the player may remove holds or pushes nothing once they are gone: the load disappears into
+   the empty cells and a stub passes. So every pad runs along the edge of cells marked #. */
+function checkPad(p, q, bad){
+  const across = q.x0 !== q.x1, down = q.y0 !== q.y1, x = Math.min(q.x0, q.x1), y = Math.min(q.y0, q.y1);
+  if(![q.x0, q.y0, q.x1, q.y1].every(Number.isInteger) || x < 0 || y < 0 || Math.max(q.x0, q.x1) > p.nx || Math.max(q.y0, q.y1) > p.ny || (across && down)) bad('a pad must run straight between cell corners on the grid');
+  const at = (X, Y) => Y >= 0 && Y < p.ny && p.mask[Y][X] === '#';
+  for(let i = 0; i < Math.max(1, Math.abs(q.x1 - q.x0) + Math.abs(q.y1 - q.y0)); i++){
+    const X = x + (across ? i : 0), Y = y + (down ? i : 0);
+    if(!(at(X, Y) || (!down && at(X, Y - 1)) || (!across && at(X - 1, Y)) || (!across && !down && at(X - 1, Y - 1)))) bad('every pad must sit on fixed cells (#)');
+  }
+}
+
+/* Hex, four cells per digit in row order: short enough to paste, and a wrong length is caught. */
+function encodeCells(cells){
+  let s = '';
+  for(let i = 0; i < cells.length; i += 4) s += ((cells[i] << 3) | ((cells[i+1] || 0) << 2) | ((cells[i+2] || 0) << 1) | (cells[i+3] || 0)).toString(16);
+  return s;
+}
+function decodeCells(p, hex){
+  const n = p.nx * p.ny;
+  if(typeof hex !== 'string' || hex.length !== Math.ceil(n / 4) || /[^0-9a-f]/.test(hex)) throw new Error(`expected ${Math.ceil(n / 4)} hex digits`);
+  const c = new Uint8Array(n);
+  for(let i = 0; i < n; i++) c[i] = (parseInt(hex[i >> 2], 16) >> (3 - (i & 3))) & 1;
+  if(encodeCells(c) !== hex) throw new Error('the last digit has cells outside the grid');   // one shape, one code
+  return c;
+}
+
+/* The finite element problem at `refine` elements per cell side. Pads are given in cell-corner coordinates
+   (x 0..nx, y 0..ny, y down), so refining the mesh never changes what is being held or pushed. */
+const featherProblems = new Map();
+function problemOf(p, refine = 1){
+  const key = `${p.id}|${refine}`, hit = featherProblems.get(key);
+  if(hit && hit.puzzle === p) return hit;
+  const mesh = topoMesh(p.nx * refine, p.ny * refine, p.cell_mm / refine);
+  const line = q => {      // nodes on the axis-parallel segment (x0,y0)–(x1,y1)
+    const out = [], x0 = q.x0 * refine, x1 = q.x1 * refine, y0 = q.y0 * refine, y1 = q.y1 * refine;
+    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+    for(let i = 0; i <= n; i++) out.push(mesh.node(x0 + (n ? (x1 - x0) * i / n : 0), y0 + (n ? (y1 - y0) * i / n : 0)));
+    return out;
+  };
+  const fixed = new Uint8Array(mesh.ndof), pads = new Set();
+  for(const s of p.supports) for(const nd of line(s)){ if(s.dx) fixed[2*nd] = 1; if(s.dy) fixed[2*nd + 1] = 1; pads.add(nd); }
+  const cases = p.loads.map(ls => {
+    const F = new Float64Array(mesh.ndof);
+    for(const l of ls){
+      const nodes = line(l), w = nodes.map((_, i) => nodes.length > 1 && (i === 0 || i === nodes.length - 1) ? 0.5 : 1), sw = w.reduce((a, b) => a + b, 0);
+      nodes.forEach((nd, i) => { F[2*nd] += (l.Fx || 0) * w[i] / sw; F[2*nd + 1] += (l.Fy || 0) * w[i] / sw; pads.add(nd); });
+    }
+    return F;
+  });
+  // Cells that touch a pad: a pad is an idealised grip, and the stress beside it is about the idealisation.
+  const nearPad = new Uint8Array(p.nx * p.ny);
+  for(const nd of pads){
+    const ix = Math.floor(nd / (mesh.nely + 1)), iy = nd % (mesh.nely + 1);
+    for(const dx of [-1, 0]) for(const dy of [-1, 0]){
+      const ex = ix + dx, ey = iy + dy;
+      if(ex >= 0 && ey >= 0 && ex < mesh.nelx && ey < mesh.nely) nearPad[Math.floor(ey / refine) * p.nx + Math.floor(ex / refine)] = 1;
+    }
+  }
+  const out = { puzzle: p, refine, mesh, fixed, cases, nearPad };
+  featherProblems.set(key, out);
+  return out;
+}
+
+/* Geometry only: which cells break the mask, whether it is one piece, and corner-only touches. */
+function checkShape(p, cells){
+  const { nx, ny } = p, out = { ok: true, reasons: [], loose: [], corners: [] };
+  if(!cells || cells.length !== nx * ny) return { ...out, ok: false, reasons: ['wrong number of cells'] };
+  let need = 0, forbidden = 0, kept = 0, seed = -1;
+  for(let i = 0; i < cells.length; i++){
+    if(cells[i] !== 0 && cells[i] !== 1) return { ...out, ok: false, reasons: ['cells must be 0 or 1'] };
+    const m = p.mask[Math.floor(i / nx)][i % nx];
+    if(m === '#' && !cells[i]) need++;
+    if(m === 'x' && cells[i]) forbidden++;
+    if(cells[i]){ kept++; if(seed < 0 || (m === '#' && p.mask[Math.floor(seed / nx)][seed % nx] !== '#')) seed = i; }
+  }
+  if(need) out.reasons.push(`${need} fixed cell${need > 1 ? 's' : ''} missing`);
+  if(forbidden) out.reasons.push(`${forbidden} cell${forbidden > 1 ? 's' : ''} where the part cannot go`);
+  if(!kept) out.reasons.push('nothing left');
+  else {
+    const seen = new Uint8Array(cells.length), stack = [seed]; seen[seed] = 1;
+    while(stack.length){
+      const i = stack.pop(), x = i % nx, y = Math.floor(i / nx);
+      for(const [X, Y] of [[x-1,y],[x+1,y],[x,y-1],[x,y+1]]) if(X >= 0 && Y >= 0 && X < nx && Y < ny){ const j = Y*nx + X; if(cells[j] && !seen[j]){ seen[j] = 1; stack.push(j); } }
+    }
+    for(let i = 0; i < cells.length; i++) if(cells[i] && !seen[i]) out.loose.push(i);
+    if(out.loose.length) out.reasons.push('not one piece');
+  }
+  for(let y = 0; y + 1 < ny; y++) for(let x = 0; x + 1 < nx; x++){
+    const a = cells[y*nx + x], b = cells[y*nx + x + 1], c = cells[(y+1)*nx + x], d = cells[(y+1)*nx + x + 1];
+    if((a && d && !b && !c) || (b && c && !a && !d)) out.corners.push((y + 1) * (nx + 1) + x + 1);
+  }
+  if(out.corners.length) out.reasons.push(`${out.corners.length} corner-only joint${out.corners.length > 1 ? 's' : ''}`);
+  out.ok = !out.reasons.length;
+  return out;
+}
+
+const gramsOf = (p, cells) => { let n = 0; for(let i = 0; i < cells.length; i++) n += cells[i]; return n * p.cell_mm * p.cell_mm * p.t_mm * TOPO_MATERIALS[p.material].den * 1e-3; };
+
+/* The whole verdict. `use` is per cell, 0..: the larger of the cell's stress over the allowed stress and, for
+   the part as a whole, defl over the allowed movement. ok ⇔ shape ok and both limits met. */
+function evaluate(p, cells, { refine = 2 } = {}){
+  const shape = checkShape(p, cells), mat = TOPO_MATERIALS[p.material], n = p.nx * p.ny;
+  const out = { rules: FEATHER_RULES, refine, ok: false, reasons: shape.reasons.slice(), grams: +gramsOf(p, cells || []).toFixed(4), cells: cells ? cells.reduce((a, b) => a + b, 0) : 0, sf: null, defl_mm: null, worst: -1, vm: null, energy: null, disp: [], shape };
+  if(!shape.ok) return out;
+  const pr = problemOf(p, refine), { mesh } = pr, x = new Float64Array(mesh.nel);
+  const cellOf = e => Math.floor((e % mesh.nely) / refine) * p.nx + Math.floor(Math.floor(e / mesh.nely) / refine);
+  for(let e = 0; e < mesh.nel; e++) x[e] = cells[cellOf(e)];
+  const E = mat.E_GPa * 1000, vm = new Float64Array(n), energy = new Float64Array(n), rr = refine * refine;
+  let defl = 0;
+  const g = p.gravity ? topoGravity({ mesh }, x, mat.den, p.t_mm) : null;
+  for(const F of pr.cases){
+    let a;
+    try { a = topoAnalyze({ mesh, fixed: pr.fixed, F }, x, { E_MPa: E, nu: mat.nu, t_mm: p.t_mm, gravity: g }); }
+    catch { out.reasons.push('the supports do not hold it'); return out; }
+    const st = topoStress({ mesh }, x, a.u, { E_MPa: E, nu: mat.nu }), v = new Float64Array(n);
+    const d = new Float32Array(2 * (p.nx + 1) * (p.ny + 1));     // movement of the cell corners, for drawing
+    for(let iy = 0; iy <= p.ny; iy++) for(let ix = 0; ix <= p.nx; ix++){ const nd = mesh.node(ix * refine, iy * refine), k = 2 * (iy * (p.nx + 1) + ix); d[k] = a.u[2*nd]; d[k + 1] = a.u[2*nd + 1]; }
+    out.disp.push(d);
+    for(let e = 0; e < mesh.nel; e++) if(x[e]){
+      const c = cellOf(e); v[c] += st.vm[e] / rr; energy[c] += a.ce[e] * E * p.t_mm;
+      for(let k = 0; k < 8; k += 2){ const d = mesh.edof[e*8 + k]; defl = Math.max(defl, Math.hypot(a.u[d], a.u[d + 1])); }
+    }
+    for(let c = 0; c < n; c++) vm[c] = Math.max(vm[c], v[c]);
+  }
+  let peak = 0;
+  for(let c = 0; c < n; c++) if(cells[c] && !pr.nearPad[c] && vm[c] > peak){ peak = vm[c]; out.worst = c; }
+  out.vm = vm; out.energy = energy; out.nearPad = pr.nearPad; out.peak_MPa = peak;
+  out.sf = peak > 0 ? mat.sy / peak : Infinity; out.defl_mm = defl;
+  if(!(out.sf >= p.limits.sf)) out.reasons.push('too weak');
+  if(!(defl <= p.limits.defl_mm)) out.reasons.push('bends too far');
+  out.ok = !out.reasons.length;
+  return out;
+}
+
+/* Trim: from a shape that passes, take away the cells doing the least, a few at a time, as long as it still
+   passes. A generator so the page can draw it melting; it also yields after a step that failed, with the shape
+   unchanged, so that no wait between two yields is longer than one solve. It never adds material, so it only finds the lightest
+   version of the idea it is given: which idea is the player's part. */
+function* trim(p, cells, { refine = 1, margin = [1, 1], maxSolves = 400, rng = null, batch: batch0 = 0 } = {}){
+  const q = margin[0] === 1 && margin[1] === 1 ? p : tighter(p, margin);
+  let cur = Uint8Array.from(cells), ev = evaluate(q, cur, { refine }), solves = 1;
+  if(!ev.ok) return { cells: cur, ev, solves };
+  const { nx } = p, stuck = new Uint8Array(cur.length);
+  const free = i => cur[i] && !stuck[i] && p.mask[Math.floor(i / nx)][i % nx] === '.';
+  let batch = batch0 || Math.max(1, Math.round(ev.cells / 14));
+  while(solves < maxSolves){
+    const order = []; for(let i = 0; i < cur.length; i++) if(free(i)) order.push(i);
+    if(!order.length) break;
+    const key = new Float64Array(cur.length);
+    for(const i of order) key[i] = ev.energy[i] * (rng ? 0.7 + 0.6 * rng() : 1);
+    order.sort((a, b) => key[a] - key[b]);
+    const next = Uint8Array.from(cur), out = [];
+    for(const i of order){ if(out.length >= batch) break; next[i] = 0; out.push(i); }
+    // Dropping loose bits is always allowed: they carry nothing.
+    let sh = checkShape(p, next);
+    if(sh.loose.length){ for(const i of sh.loose) if(p.mask[Math.floor(i / nx)][i % nx] === '.') next[i] = 0; sh = checkShape(p, next); }
+    if(sh.corners.length && !sh.loose.length && batch > 1){ // mend corner touches by putting back one of the cells just taken
+      for(let guard = 0; guard < 40 && sh.corners.length; guard++){
+        const nd = sh.corners[0], X = nd % (nx + 1), Y = Math.floor(nd / (nx + 1));
+        const four = [(Y-1)*nx + X-1, (Y-1)*nx + X, Y*nx + X-1, Y*nx + X].filter(i => !next[i] && cur[i]);
+        if(!four.length) break;
+        next[four[0]] = 1; sh = checkShape(p, next);
+      }
+    }
+    let e2 = null;
+    if(sh.ok && next.some((v, i) => v !== cur[i])){ e2 = evaluate(q, next, { refine }); solves++; }
+    if(e2 && e2.ok){ cur = next; ev = e2; yield { cells: cur, ev, solves }; }
+    else { if(batch > 1) batch = Math.max(1, batch >> 1); else stuck[out[0]] = 1; if(e2) yield { cells: cur, ev, solves, failed: true }; }
+  }
+  return { cells: cur, ev, solves };
+}
+const featherTight = new WeakMap();      // same object each time, so problemOf keeps its mesh
+function tighter(p, [ms, md]){
+  if(!featherTight.has(p)) featherTight.set(p, new Map());
+  const m = featherTight.get(p), k = `${ms}|${md}`;
+  if(!m.has(k)) m.set(k, { ...p, id: `${p.id}*${k}`, limits: { sf: p.limits.sf * ms, defl_mm: p.limits.defl_mm / md } });
+  return m.get(k);
+}
+
+/* One pass of Trim. One element per cell is 8 to 15 times quicker but calls thin struts about 15% too stiff, so it
+   does the rough work with that much in hand; then the shape goes back to the last step that passes the real rule
+   (two elements per cell) and is finished one cell at a time. */
+function* trimPass(p, cells, { rng = null, fineSolves = 90, roughSolves = 400 } = {}){
+  let solves = 1, start = evaluate(p, cells);
+  if(!start.ok) return { cells: Uint8Array.from(cells), ev: start, solves };
+  const seen = [Uint8Array.from(cells)], g = trim(p, cells, { refine: 1, margin: [1.03, 1.08], rng, maxSolves: roughSolves });
+  for(;;){ const r = g.next(); if(r.done){ solves += r.value.solves; break; } if(!r.value.failed) seen.push(r.value.cells); yield { ...r.value, solves: solves + r.value.solves, stage: 'rough' }; }
+  let lo = 0, hi = seen.length - 1, best = start;
+  const last = evaluate(p, seen[hi]); solves++;
+  if(last.ok){ lo = hi; best = last; }
+  while(hi - lo > 1){ const mid = (lo + hi) >> 1, e = evaluate(p, seen[mid]); solves++; if(e.ok){ lo = mid; best = e; } else hi = mid; yield { cells: seen[lo], ev: best, solves, stage: 'fine' }; }
+  yield { cells: seen[lo], ev: best, solves, stage: 'fine' };
+  const f = trim(p, seen[lo], { refine: 2, rng, maxSolves: fineSolves, batch: 4 });
+  for(;;){ const r = f.next(); if(r.done) return { cells: r.value.cells, ev: r.value.ev, solves: solves + r.value.solves }; yield { ...r.value, solves: solves + r.value.solves, stage: 'fine' }; }
+}
+/* The Trim button, and the bot that sets the score to beat: passes until one takes nothing more away. A single pass
+   is not the end of it (a second one was lighter on 4 of the 8 puzzles), and then pressing the button twice would
+   have earned a boost. */
+function* autoTrim(p, cells, opts = {}){
+  let cur = cells, ev = null, solves = 0;
+  for(;;){
+    const g = trimPass(p, cur, opts); let r;
+    while(!(r = g.next()).done) yield { ...r.value, ...(r.value.stage === 'rough' && ev ? { cells: cur, ev, stage: 'fine' } : {}), solves: solves + r.value.solves };
+    solves += r.value.solves;
+    const more = r.value.ev.ok && ev && r.value.ev.cells < ev.cells;
+    if(ev && !more) return { cells: cur, ev, solves };
+    cur = r.value.cells; ev = r.value.ev;
+    if(!ev.ok) return { cells: cur, ev, solves };
+    yield { cells: cur, ev, solves, stage: 'fine' };
+  }
+}
+const runAll = g => { for(;;){ const r = g.next(); if(r.done) return r.value; } };
+
+/* What a player copies out and the verifier reads: game, rules version, puzzle, cells. No personal data. */
+const resultCode = (p, cells) => `FW1.${p.id}.${encodeCells(cells)}`;
+function readResultCode(code, puzzles){
+  const m = /^FW1\.([a-z0-9-]{1,40})\.([0-9a-f]{1,400})$/.exec(String(code).trim());
+  if(!m) throw new Error('not a Featherweight result code');
+  const p = puzzles.find(q => q.id === m[1]);
+  if(!p) throw new Error(`unknown puzzle ${m[1]}`);
+  return { puzzle: p, cells: decodeCells(p, m[2]) };
+}
+
+// crowd/ui.mjs — the Featherweight board. mountFeather(el, puzzle, hooks) draws one puzzle into el and returns
+// { destroy, cells, setCells, code }. No network and no storage: the page around it decides what to do with a
+// result (hooks.onChange, hooks.onTrimmed). Every score shown comes from evaluate() in engine.mjs.
+
+const FEATHER_CSS = `
+.fw{--fw-ink:var(--g-ink,#1c2624);--fw-dim:var(--g-dim,#5b6a66);--fw-line:var(--g-line,#c9d2cc);--fw-panel:var(--g-panel,#fff);--fw-accent:var(--g-accent,#0b6e5f);--fw-on:var(--g-on-accent,#fff);--fw-good:var(--g-good,#0b6e5f);--fw-bad:var(--g-bad,#b3341f);--fw-empty:var(--g-empty,#e9eeea);
+ color:var(--fw-ink);font:inherit;display:grid;gap:10px}
+.fw canvas{display:block;width:100%;touch-action:none;border-radius:10px;background:var(--fw-panel);border:1px solid var(--fw-line);cursor:crosshair}
+.fw canvas:focus-visible,.fw button:focus-visible{outline:3px solid var(--fw-accent);outline-offset:2px}
+.fw-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fw button{font:inherit;min-height:44px;min-width:44px;padding:0 14px;border-radius:8px;border:1px solid var(--fw-line);background:var(--fw-panel);color:var(--fw-ink);cursor:pointer}
+.fw button[aria-pressed=true]{background:var(--fw-ink);color:var(--fw-panel);border-color:var(--fw-ink)}
+.fw button.fw-main{background:var(--fw-accent);border-color:var(--fw-accent);color:var(--fw-on);font-weight:600;padding:0 20px}
+.fw button:disabled{opacity:.45;cursor:default}
+.fw-seg{display:inline-flex}.fw-seg button{border-radius:0;margin-left:-1px}.fw-seg button:first-child{border-radius:8px 0 0 8px;margin:0}.fw-seg button:last-child{border-radius:0 8px 8px 0}
+.fw-score{display:flex;align-items:baseline;gap:6px 16px;flex-wrap:wrap}
+.fw-big{font-size:1.9rem;line-height:1.1;font-weight:650;font-variant-numeric:tabular-nums}
+.fw-say{min-height:1.4em}.fw-say[data-k=good]{color:var(--fw-good);font-weight:600}.fw-say[data-k=bad]{color:var(--fw-bad);font-weight:600}
+.fw-bar{position:relative;height:34px;margin:0 2px}
+.fw-bar i{position:absolute;left:0;right:0;top:8px;height:6px;border-radius:3px;background:var(--fw-empty)}
+.fw-bar b{position:absolute;left:0;top:8px;height:6px;border-radius:3px;background:var(--fw-accent);transition:width .25s}
+.fw-bar s{position:absolute;top:3px;width:2px;height:16px;background:var(--fw-ink);text-decoration:none}
+.fw-bar span{position:absolute;top:19px;font-size:.78rem;color:var(--fw-dim);white-space:nowrap;transform:translateX(-50%)}
+.fw-bar span.end{transform:translateX(-100%)}.fw-bar span.start{transform:none}
+.fw-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.fw-key{font-size:.85rem;color:var(--fw-dim)}
+.fw-ramp{display:inline-block;width:88px;height:10px;border-radius:3px;vertical-align:-1px;margin:0 6px}
+`;
+
+// Share of the allowed stress → colour. Lightness falls all the way, so it reads without colour vision too.
+const FEATHER_RAMP = [[0, [176, 196, 196]], [0.35, [120, 164, 158]], [0.65, [214, 160, 62]], [0.9, [205, 96, 42]], [1, [178, 44, 30]]];
+function featherColor(v){
+  const t = Math.max(0, Math.min(1, v));
+  for(let k = 1; k < FEATHER_RAMP.length; k++) if(t <= FEATHER_RAMP[k][0]){
+    const [a, A] = FEATHER_RAMP[k - 1], [b, B] = FEATHER_RAMP[k], f = (t - a) / (b - a);
+    return `rgb(${A.map((x, i) => Math.round(x + f * (B[i] - x))).join(',')})`;
+  }
+  return `rgb(${FEATHER_RAMP.at(-1)[1].join(',')})`;
+}
+const featherGrams = g => g >= 1000 ? `${(g / 1000).toFixed(g >= 1e5 ? 1 : 2)} kg` : `${g.toFixed(g < 100 ? 2 : 1)} g`;
+
+function mountFeather(el, puzzle, hooks = {}){
+  const p = puzzle, { nx, ny } = p, mat = TOPO_MATERIALS[p.material], allow = mat.sy / p.limits.sf;
+  const N = (nx + 1) * (ny + 1), par = p.par || null, still = globalThis.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(!document.getElementById('fw-css')){ const st = document.createElement('style'); st.id = 'fw-css'; st.textContent = FEATHER_CSS; document.head.append(st); }
+  el.innerHTML = `<div class="fw">
+    <div class="fw-score"><span class="fw-big" data-a="g"></span><span class="fw-say" role="status" aria-live="polite" data-a="say"></span></div>
+    <canvas tabindex="0" role="application" data-a="cv"></canvas><span class="fw-sr" aria-live="polite" data-a="where"></span>
+    <div class="fw-bar" data-a="bar" aria-hidden="true"></div>
+    <div class="fw-row">
+      <button class="fw-main" data-a="trim">Trim</button>
+      <span class="fw-seg" role="group" aria-label="Tool"><button data-tool="1">Add</button><button data-tool="0">Cut</button></span>
+      <span class="fw-seg" role="group" aria-label="Brush size"><button data-size="1" aria-label="Thin brush">Thin</button><button data-size="2.6" aria-label="Thick brush">Thick</button></span>
+      <button data-a="undo">Undo</button><button data-a="full">Start over</button>
+    </div>
+    <div class="fw-key">Stress<span class="fw-ramp" data-a="ramp"></span>dark red is at the limit. Cells beside a support or a load are not judged. Bending is not drawn to scale.</div>
+  </div>`;
+  const $ = k => el.querySelector(`[data-a=${k}]`), cv = $('cv'), cx = cv.getContext('2d'), probe = document.createElement('span'); probe.hidden = true; el.firstElementChild.append(probe);   // a canvas cannot read var() or light-dark(), so ask the page for the final colour
+  $('ramp').style.background = `linear-gradient(90deg,${[0, .35, .65, .9, 1].map(v => featherColor(v) + ' ' + v * 100 + '%').join(',')})`;
+
+  let cells = cellsFromMask(p), ev = evaluate(p, cells), undo = [], tool = 0, size = 2.6, trimming = null, quiet = 0, best = null, dead = false;
+  let drawing = null, hover = null, sag = 0, vel = 0, caseNo = 0, caseT = 0, last = 0, raf = 0, W = 0, H = 0, c = 10, ox = 0, oy = 0, colors = {}, cursor = null, hint = !par ? '' : 'Press Trim. That is the score the bot gets.';
+  const free = i => p.mask[Math.floor(i / nx)][i % nx] === '.';
+  // For people who cannot see the board: where the keyboard cursor is, what is there, and which tool is on.
+  const where = () => { const i = cursor && cursor[1] * nx + cursor[0]; $('where').textContent = cursor ? `Column ${cursor[0] + 1}, row ${cursor[1] + 1}: ${p.mask[cursor[1]][cursor[0]] === 'x' ? 'nothing may go here' : p.mask[cursor[1]][cursor[0]] === '#' ? 'fixed' : cells[i] ? 'kept' : 'empty'}. ${tool ? 'Add' : 'Cut'}.` : `${tool ? 'Add' : 'Cut'}.`; };
+
+  // ---- layout
+  const pad = { l: 2.2, r: 2.2, t: 3, b: 2.2 };
+  function size_(){
+    const w = el.firstElementChild.clientWidth || 320, maxH = Math.max(230, Math.min(520, innerHeight * 0.48));
+    c = Math.min(w / (nx + pad.l + pad.r), maxH / (ny + pad.t + pad.b)); W = w; H = Math.round(c * (ny + pad.t + pad.b));
+    const dpr = Math.min(2, devicePixelRatio || 1); cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + 'px';
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); ox = (W - c * nx) / 2; oy = c * pad.t;
+    for(const k of ['ink', 'dim', 'line', 'panel', 'accent', 'bad', 'empty', 'good']){ probe.style.color = `var(--fw-${k})`; colors[k] = getComputedStyle(probe).color; }
+    kick();
+  }
+  // ---- drawing
+  function pt(ix, iy){
+    let x = ox + ix * c, y = oy + iy * c;
+    if(ev.disp.length && sag){ const d = ev.disp[caseNo % ev.disp.length], k = 2 * (iy * (nx + 1) + ix), s = sag * 1.3 * c / p.limits.defl_mm; x += d[k] * s; y -= d[k + 1] * s; }
+    return [x, y];
+  }
+  function draw(){
+    cx.clearRect(0, 0, W, H);
+    // where material may go: faint cells; where it may not: hatching
+    cx.fillStyle = colors.empty;
+    for(let y = 0; y < ny; y++) for(let x = 0; x < nx; x++) if(p.mask[y][x] !== 'x') cx.fillRect(ox + x * c + .5, oy + y * c + .5, c - 1, c - 1);
+    cx.save(); cx.beginPath(); for(let y = 0; y < ny; y++) for(let x = 0; x < nx; x++) if(p.mask[y][x] === 'x') cx.rect(ox + x * c, oy + y * c, c, c); cx.clip();
+    cx.strokeStyle = colors.line; cx.lineWidth = 1; cx.beginPath(); for(let k = -H; k < W; k += 9){ cx.moveTo(k, H); cx.lineTo(k + H, 0); } cx.stroke(); cx.restore();
+    wall(); 
+    // the part
+    const hasV = !!ev.vm;
+    for(let y = 0; y < ny; y++) for(let x = 0; x < nx; x++){
+      const i = y * nx + x; if(!cells[i]) continue;
+      const a = pt(x, y), b = pt(x + 1, y), d = pt(x + 1, y + 1), e = pt(x, y + 1);
+      cx.fillStyle = hasV ? featherColor((ev.nearPad[i] ? Math.min(ev.vm[i], allow * .6) : ev.vm[i]) / allow) : '#9fb0ad';
+      cx.beginPath(); cx.moveTo(...a); cx.lineTo(...b); cx.lineTo(...d); cx.lineTo(...e); cx.closePath(); cx.fill(); cx.strokeStyle = cx.fillStyle; cx.lineWidth = .7; cx.stroke();
+      if(p.mask[y][x] === '#'){ cx.fillStyle = colors.ink; const m = [(a[0] + d[0]) / 2, (a[1] + d[1]) / 2]; cx.beginPath(); cx.arc(m[0], m[1], Math.max(1.4, c * .16), 0, 7); cx.fill(); }
+    }
+    cx.strokeStyle = colors.ink; cx.lineWidth = Math.max(1.2, c * .1); cx.lineCap = 'round'; cx.beginPath();
+    const on = (x, y) => x >= 0 && y >= 0 && x < nx && y < ny && cells[y * nx + x];
+    const seg = (x0, y0, x1, y1) => { cx.moveTo(...pt(x0, y0)); cx.lineTo(...pt(x1, y1)); };
+    for(let y = 0; y < ny; y++) for(let x = 0; x < nx; x++) if(on(x, y)){
+      if(!on(x, y - 1)) seg(x, y, x + 1, y); if(!on(x, y + 1)) seg(x, y + 1, x + 1, y + 1); if(!on(x - 1, y)) seg(x, y, x, y + 1); if(!on(x + 1, y)) seg(x + 1, y, x + 1, y + 1);
+    }
+    cx.stroke();
+    // what is wrong, where
+    cx.strokeStyle = colors.bad; cx.lineWidth = 2.5;
+    const ring = (x, y, r) => { cx.beginPath(); cx.arc(x, y, r, 0, 7); cx.stroke(); };
+    for(const nd of ev.shape.corners){ const [x, y] = pt(nd % (nx + 1), Math.floor(nd / (nx + 1))); ring(x, y, c * .7); }
+    if(ev.shape.loose.length){ cx.save(); cx.globalAlpha = .55; cx.fillStyle = colors.bad; for(const i of ev.shape.loose) cx.fillRect(ox + (i % nx) * c, oy + Math.floor(i / nx) * c, c, c); cx.restore(); }
+    if(ev.sf !== null && ev.sf < p.limits.sf && ev.worst >= 0){ const [x, y] = pt(ev.worst % nx, Math.floor(ev.worst / nx)); ring(x + c / 2, y + c / 2, c * 1.3); }
+    loads();
+    const h = cursor || (hover && !drawing ? hover : null);
+    if(h && !trimming){ cx.strokeStyle = tool ? colors.good : colors.bad; cx.lineWidth = 1.5; cx.beginPath(); cx.arc(ox + (h[0] + .5) * c, oy + (h[1] + .5) * c, Math.max(.6, size / 2) * c, 0, 7); cx.stroke(); }
+  }
+  function wall(){
+    cx.strokeStyle = colors.dim; cx.lineWidth = 1.5;
+    for(const s of p.supports){
+      if(s.x0 === s.x1 && s.y0 === s.y1) continue;
+      const x0 = ox + s.x0 * c, y0 = oy + s.y0 * c, x1 = ox + s.x1 * c, y1 = oy + s.y1 * c;
+      const vert = s.x0 === s.x1, out = vert ? (s.x0 === 0 ? -1 : 1) : (s.y0 === 0 ? -1 : 1);
+      cx.save(); cx.beginPath();
+      if(vert) cx.rect(x0 + (out < 0 ? -c * 1.1 : 0), y0, c * 1.1, y1 - y0); else cx.rect(x0, y0 + (out < 0 ? -c * 1.1 : 0), x1 - x0, c * 1.1);
+      cx.fillStyle = colors.line; cx.fill(); cx.clip(); cx.beginPath();
+      for(let k = -20; k < 60; k++){ const X = x0 - c * 2 + k * c * .5; cx.moveTo(X, y0 - c * 1.2 + (vert ? Math.floor(k / 60) : 0)); cx.lineTo(X - c * 40, y0 + c * 38.8); } cx.stroke(); cx.restore();
+      cx.beginPath(); cx.moveTo(x0, y0); cx.lineTo(x1, y1); cx.strokeStyle = colors.ink; cx.lineWidth = 2.5; cx.stroke(); cx.strokeStyle = colors.dim; cx.lineWidth = 1.5;
+    }
+  }
+  function loads(){
+    const ls = p.loads[caseNo % p.loads.length];
+    cx.fillStyle = cx.strokeStyle = colors.ink; cx.lineWidth = Math.max(2, c * .2);
+    for(const l of ls){
+      const F = Math.hypot(l.Fx, l.Fy), ux = l.Fx / F, uy = -l.Fy / F, len = Math.max(20, c * 1.9), wide = Math.hypot(l.x1 - l.x0, l.y1 - l.y0), n = wide > 6 ? 5 : 1;
+      for(let k = 0; k < n; k++){
+        const f = n === 1 ? .5 : (k + .5) / n, gx = l.x0 + (l.x1 - l.x0) * f, gy = l.y0 + (l.y1 - l.y0) * f, a = pt(Math.floor(gx), Math.floor(gy)), b = pt(Math.min(nx, Math.ceil(gx)), Math.min(ny, Math.ceil(gy))), X = (a[0] + b[0]) / 2, Y = (a[1] + b[1]) / 2;
+        const inside = Math.abs(ux) > .5, sx = inside ? X : X - ux * len, sy = inside ? Y : Y - uy * len, ex = inside ? X + ux * len : X, ey = inside ? Y + uy * len : Y, t = Math.max(6, c * .55);
+        cx.beginPath(); cx.moveTo(sx, sy); cx.lineTo(ex - ux * t * .8, ey - uy * t * .8); cx.stroke();
+        cx.beginPath(); cx.moveTo(ex, ey); cx.lineTo(ex - ux * t - uy * t * .6, ey - uy * t + ux * t * .6); cx.lineTo(ex - ux * t + uy * t * .6, ey - uy * t - ux * t * .6); cx.fill();
+      }
+    }
+  }
+  // ---- words
+  function tell(){
+    $('g').textContent = featherGrams(ev.grams);
+    const say = $('say'), S = (k, t) => { say.dataset.k = k; say.textContent = t; };
+    const r = ev.reasons.join(' ');
+    if(trimming) S('', 'Taking away what is not working');
+    else if(ev.ok && par && ev.grams < par.best - 1e-3) S('good', 'Lighter than anything a computer has found here');
+    else if(ev.ok && par && ev.grams < par.bot - 1e-3) S('good', 'It holds, and it beats the bot');
+    else if(ev.ok) S('', hint || 'It holds');
+    else if(/fixed cell|nothing left|supports/.test(r)) S('bad', 'It is not held any more');
+    else if(/one piece/.test(r)) S('bad', 'The red pieces are loose');
+    else if(/corner-only/.test(r)) S('bad', 'Cells that touch only at a corner do not join');
+    else if(/too weak/.test(r)) S('bad', `Too much stress at the ring: ${(p.limits.sf / ev.sf * 100).toFixed(0)}% of what is allowed`);
+    else S('bad', `Bends too far: ${(ev.defl_mm / p.limits.defl_mm * 100).toFixed(0)}% of what is allowed`);
+    const bar = $('bar');
+    if(par){
+      const lo = par.best * .8, hi = p.full_grams, at = g => 100 * Math.max(0, Math.min(1, Math.log(hi / g) / Math.log(hi / lo))), B = at(par.bot), R = at(par.best);
+      bar.innerHTML = `<i></i><b style="width:${ev.ok ? at(ev.grams) : 0}%"></b><s style="left:${B}%"></s><s style="left:${R}%"></s><span class="end" style="left:${B}%">bot ${featherGrams(par.bot)}</span><span class="${R > 80 ? '' : 'start'}" style="left:${R}%">record ${featherGrams(par.best)}</span>`;
+      const [a, b] = bar.querySelectorAll('span'), ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(), w = bar.getBoundingClientRect();
+      if(rb.right > w.right){ b.className = 'end'; b.style.left = '100%'; }
+      if(ra.right + 8 > b.getBoundingClientRect().left) a.style.left = `calc(${B}% - ${Math.ceil(ra.right + 8 - b.getBoundingClientRect().left)}px)`;
+    }
+    cv.setAttribute('aria-label', `${p.title}. ${nx} by ${ny} grid, ${ev.cells} cells kept, ${featherGrams(ev.grams)}. ${say.textContent}. Arrow keys move, space paints, X switches between add and cut, T trims.`);
+    for(const b of el.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', +b.dataset.tool === tool);
+    for(const b of el.querySelectorAll('[data-size]')) b.setAttribute('aria-pressed', +b.dataset.size === size);
+    $('trim').textContent = trimming ? 'Stop' : 'Trim'; $('trim').disabled = !trimming && !ev.ok;
+    $('undo').disabled = !undo.length || !!trimming; $('full').disabled = !!trimming;
+  }
+  function changed(why){
+    ev = evaluate(p, cells); if(why !== 'step') vel += .02;
+    if(ev.ok && (!best || ev.grams < best.grams)) best = { grams: ev.grams, cells: Uint8Array.from(cells) };
+    tell(); kick(); if(hooks.onChange) hooks.onChange({ why, ev, cells, best, code: ev.ok ? resultCode(p, cells) : null });
+  }
+  const keep = () => { undo.push(Uint8Array.from(cells)); if(undo.length > 60) undo.shift(); };
+  // ---- painting
+  const cellAt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left - ox) / c - .5, (e.clientY - r.top - oy) / c - .5]; };
+  function dab(x0, y0, x1, y1){
+    const L2 = (x1 - x0) ** 2 + (y1 - y0) ** 2 || 1, R = Math.max(.55, size / 2);
+    for(let y = Math.max(0, Math.floor(Math.min(y0, y1) - R)); y <= Math.min(ny - 1, Math.ceil(Math.max(y0, y1) + R)); y++) for(let x = Math.max(0, Math.floor(Math.min(x0, x1) - R)); x <= Math.min(nx - 1, Math.ceil(Math.max(x0, x1) + R)); x++){
+      const i = y * nx + x; if(!free(i)) continue;
+      const t = Math.max(0, Math.min(1, ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / L2));
+      if(Math.hypot(x - x0 - t * (x1 - x0), y - y0 - t * (y1 - y0)) <= R) cells[i] = tool;
+    }
+  }
+  // A drawn line leaves corner-only joints wherever it steps sideways. Add fills them; Cut leaves them to the player.
+  function mend(){ for(let g = 0; g < 200; g++){ const s = checkShape(p, cells); if(!s.corners.length) return; const nd = s.corners[0], X = nd % (nx + 1), Y = Math.floor(nd / (nx + 1)), k = [Y * nx + X, Y * nx + X - 1, (Y - 1) * nx + X, (Y - 1) * nx + X - 1].find(i => !cells[i] && free(i)); if(k === undefined) return; cells[k] = 1; } }
+  const down = e => { if(trimming || (e.pointerType === 'mouse' && e.button)) return; e.preventDefault(); cv.focus({ preventScroll: true }); cursor = null; try { cv.setPointerCapture(e.pointerId); } catch {} keep(); hint = ''; const q = cellAt(e); drawing = q; dab(...q, ...q); ev = { ...ev, vm: null, disp: [], shape: { corners: [], loose: [] }, sf: null, grams: gramsOf(p, cells) }; $('g').textContent = featherGrams(ev.grams); kick(); };
+  const move = e => { const q = cellAt(e); hover = q[0] > -1 && q[1] > -1 && q[0] < nx && q[1] < ny ? q.map(Math.round) : null; if(drawing){ dab(...drawing, ...q); drawing = q; $('g').textContent = featherGrams(gramsOf(p, cells)); } kick(); };
+  const up = () => { if(!drawing) return; drawing = null; if(tool) mend(); changed('paint'); };
+  cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', () => { hover = null; kick(); });
+  cv.addEventListener('blur', () => { cursor = null; kick(); });
+  cv.addEventListener('keydown', e => {
+    const k = e.key, d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
+    if(d){ e.preventDefault(); cursor = cursor ? [Math.max(0, Math.min(nx - 1, cursor[0] + d[0])), Math.max(0, Math.min(ny - 1, cursor[1] + d[1]))] : [nx >> 1, ny >> 1]; where(); kick(); }
+    else if(k === ' ' || k === 'Enter'){ e.preventDefault(); if(cursor && !trimming){ keep(); hint = ''; dab(...cursor, ...cursor); if(tool) mend(); changed('paint'); where(); } }
+    else if(k === 'x' || k === 'X'){ tool = tool ? 0 : 1; tell(); where(); kick(); } else if(k === 't' || k === 'T') trimPress(); else if((k === 'z' || k === 'Z') && !trimming) undoPress();
+  });
+  // ---- buttons
+  function undoPress(){ if(!undo.length || trimming) return; cells = undo.pop(); changed('undo'); }
+  function trimPress(){
+    // Stop puts the part back as it was. Kept half done, the next Trim would take another path and often end lighter
+    // than the bot, and then Trim, Stop, Trim would earn a boost without one idea in it.
+    if(trimming){ trimming = null; cells = undo.pop(); hint = 'Stopped. The part is back as it was.'; changed('trim'); return; }
+    if(!ev.ok) return; keep(); hint = ''; quiet = 0; trimming = autoTrim(p, cells); tell(); kick();
+  }
+  $('trim').onclick = trimPress; $('undo').onclick = undoPress; $('full').onclick = () => { keep(); cells = cellsFromMask(p); hint = 'Cut a bold hole first, then press Trim.'; changed('full'); };
+  for(const b of el.querySelectorAll('[data-tool]')) b.onclick = () => { tool = +b.dataset.tool; tell(); };
+  for(const b of el.querySelectorAll('[data-size]')) b.onclick = () => { size = +b.dataset.size; tell(); };
+  // ---- one loop: trim in slices, let the part spring to where it bends
+  function frame(t){
+    raf = 0; if(dead) return; const dt = Math.min(.04, (t - last) / 1000 || .016); last = t; let busy = false;
+    if(trimming){
+      const t0 = performance.now(); let r;
+      do { r = trimming.next(); } while(!r.done && performance.now() - t0 < 14);
+      if(r.value.cells.some((v, i) => v !== cells[i])){ quiet = 0; $('say').textContent = 'Taking away what is not working'; } else if((quiet += dt) > 1) $('say').textContent = 'Checking that nothing more can go';
+      cells = Uint8Array.from(r.value.cells);
+      if(r.done){ trimming = null; hint = par && Math.abs(r.value.ev.grams - par.bot) < .002 * par.bot ? 'Same as the bot. Give Trim a better idea: add or cut a strut, then trim again.' : ''; changed('trim'); }
+      else { ev = r.value.ev; if(!ev.disp.length) ev.disp = []; $('g').textContent = featherGrams(gramsOf(p, cells)); }
+      busy = true;
+    }
+    const goal = drawing || !ev.disp.length ? 0 : 1;
+    if(still) sag = goal; else { vel += ((goal - sag) * 190 - vel * 13) * dt; sag += vel * dt; if(Math.abs(goal - sag) > .002 || Math.abs(vel) > .01) busy = true; else { sag = goal; vel = 0; } }
+    if(p.loads.length > 1 && !drawing && !trimming){ caseT += dt; if(caseT > 2.2){ caseT = 0; caseNo++; vel = 0; if(!still) sag = .25; } busy = true; }
+    draw(); if(busy) kick();
+  }
+  function kick(){ if(!raf && !dead) raf = requestAnimationFrame(frame); }
+  const ro = new ResizeObserver(() => { size_(); tell(); }); ro.observe(el);
+  const theme = new MutationObserver(size_); theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
+  const mq = matchMedia('(prefers-color-scheme: dark)'); mq.addEventListener('change', size_);
+  size_(); tell();
+  return {
+    destroy(){ dead = true; cancelAnimationFrame(raf); ro.disconnect(); theme.disconnect(); mq.removeEventListener('change', size_); el.innerHTML = ''; },
+    get cells(){ return Uint8Array.from(cells); }, get best(){ return best; }, get code(){ return best ? resultCode(p, best.cells) : null; }, get ev(){ return ev; },
+    setCells(c2, why = 'set'){ if(trimming) trimPress(); keep(); cells = Uint8Array.from(c2); hint = ''; changed(why); }, trim: trimPress,
+  };
+}
+
+const FEATHER_PACK = {
+ "v": 1,
+ "game": "feather",
+ "puzzles": [
+  {
+   "game": "feather",
+   "v": 1,
+   "kind": "tutorial",
+   "gravity": false,
+   "id": "first-shelf",
+   "title": "First shelf",
+   "about": "A small arm bolted to a wall with a weight on its end.",
+   "nx": 16,
+   "ny": 9,
+   "cell_mm": 5,
+   "t_mm": 5,
+   "material": "PA12-SLS",
+   "mask": [
+    "#.............##",
+    "#...............",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "#...............",
+    "#..............."
+   ],
+   "supports": [
+    {
+     "x0": 0,
+     "y0": 0,
+     "x1": 0,
+     "y1": 2,
+     "dx": 1,
+     "dy": 1
+    },
+    {
+     "x0": 0,
+     "y0": 7,
+     "x1": 0,
+     "y1": 9,
+     "dx": 1,
+     "dy": 1
+    }
+   ],
+   "loads": [
+    [
+     {
+      "x0": 14,
+      "y0": 0,
+      "x1": 16,
+      "y1": 0,
+      "Fx": 0,
+      "Fy": -200
+     }
+    ]
+   ],
+   "limits": {
+    "sf": 2,
+    "defl_mm": 3.2
+   },
+   "load_N": 200,
+   "full_grams": 16.74,
+   "par": {
+    "rules": "feather-1",
+    "bot": 6.045,
+    "best": 4.65
+   }
+  },
+  {
+   "game": "feather",
+   "v": 1,
+   "kind": "open",
+   "gravity": false,
+   "id": "shelf-bracket",
+   "title": "Shelf bracket",
+   "about": "Two screws in the wall, a loaded shelf along the top.",
+   "nx": 26,
+   "ny": 22,
+   "cell_mm": 5,
+   "t_mm": 6,
+   "material": "PA12-SLS",
+   "mask": [
+    "##########################",
+    "#.........................",
+    "#.........................",
+    "#.........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "#.........................",
+    "#.........................",
+    "#.........................",
+    "..........................",
+    ".........................."
+   ],
+   "supports": [
+    {
+     "x0": 0,
+     "y0": 1,
+     "x1": 0,
+     "y1": 4,
+     "dx": 1,
+     "dy": 1
+    },
+    {
+     "x0": 0,
+     "y0": 17,
+     "x1": 0,
+     "y1": 20,
+     "dx": 1,
+     "dy": 1
+    }
+   ],
+   "loads": [
+    [
+     {
+      "x0": 2,
+      "y0": 0,
+      "x1": 26,
+      "y1": 0,
+      "Fx": 0,
+      "Fy": -650
+     }
+    ]
+   ],
+   "limits": {
+    "sf": 2,
+    "defl_mm": 1.8
+   },
+   "load_N": 650,
+   "full_grams": 79.79,
+   "par": {
+    "rules": "feather-1",
+    "bot": 23.297,
+    "best": 18.414
+   }
+  },
+  {
+   "game": "feather",
+   "v": 1,
+   "kind": "open",
+   "gravity": false,
+   "id": "wall-hook",
+   "title": "Wall hook",
+   "about": "The bag strap sits in the notch, so nothing can go there.",
+   "nx": 22,
+   "ny": 26,
+   "cell_mm": 3,
+   "t_mm": 8,
+   "material": "PA12-SLS",
+   "mask": [
+    ".......xxxxxxxxxx..xxx",
+    ".......xxxxxxxxxx..xxx",
+    "#......xxxxxxxxxx..xxx",
+    "#......xxxxxxxxxx..xxx",
+    "#......xxxxxxxxxx..xxx",
+    ".......xxxxxxxxxx..xxx",
+    ".......xxxxxxxxxx..xxx",
+    ".......xxxxxxxxxx..xxx",
+    ".......xxxxxxxxxx..xxx",
+    ".......xxxxxxxxxx##...",
+    ".......xxxxxxxxxx.....",
+    ".......xxxxxxxxxx.....",
+    ".......xxxxxxxxxx.....",
+    ".......xxxxxxxxxx.....",
+    ".......xxxxxxxxxx.....",
+    "..........####........",
+    "......................",
+    "......................",
+    "#.....................",
+    "#.....................",
+    "#.....................",
+    "......................",
+    "......................",
+    "......................",
+    "......................",
+    "......................"
+   ],
+   "supports": [
+    {
+     "x0": 0,
+     "y0": 2,
+     "x1": 0,
+     "y1": 5,
+     "dx": 1,
+     "dy": 1
+    },
+    {
+     "x0": 0,
+     "y0": 18,
+     "x1": 0,
+     "y1": 21,
+     "dx": 1,
+     "dy": 1
+    }
+   ],
+   "loads": [
+    [
+     {
+      "x0": 10,
+      "y0": 15,
+      "x1": 14,
+      "y1": 15,
+      "Fx": 0,
+      "Fy": -200
+     }
+    ]
+   ],
+   "limits": {
+    "sf": 2,
+    "defl_mm": 3.5
+   },
+   "load_N": 200,
+   "full_grams": 26.45,
+   "par": {
+    "rules": "feather-1",
+    "bot": 4.352,
+    "best": 4.018
+   }
+  },
+  {
+   "game": "feather",
+   "v": 1,
+   "kind": "open",
+   "gravity": false,
+   "id": "l-bracket",
+   "title": "Corner bracket",
+   "about": "Held along the top, loaded at the end of the foot. The inside corner is where these crack.",
+   "nx": 24,
+   "ny": 24,
+   "cell_mm": 5,
+   "t_mm": 6,
+   "material": "6061-T6",
+   "mask": [
+    "##########xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "..........xxxxxxxxxxxxxx",
+    "......................##",
+    "........................",
+    "........................",
+    "........................",
+    "........................",
+    "........................",
+    "........................",
+    "........................",
+    "........................",
+    "........................"
+   ],
+   "supports": [
+    {
+     "x0": 0,
+     "y0": 0,
+     "x1": 10,
+     "y1": 0,
+     "dx": 1,
+     "dy": 1
+    }
+   ],
+   "loads": [
+    [
+     {
+      "x0": 22,
+      "y0": 14,
+      "x1": 24,
+      "y1": 14,
+      "Fx": 0,
+      "Fy": -700
+     }
+    ]
+   ],
+   "limits": {
+    "sf": 2,
+    "defl_mm": 1.6
+   },
+   "load_N": 700,
+   "full_grams": 153.9,
+   "par": {
+    "rules": "feather-1",
+    "bot": 43.335,
+    "best": 34.425
+   }
+  },
+  {
+   "game": "feather",
+   "v": 1,
+   "kind": "open",
+   "gravity": false,
+   "id": "footbridge",
+   "title": "Footbridge",
+   "about": "People walk on the deck, boats pass under the middle. Both ends are bolted down, so they cannot lift.",
+   "nx": 36,
+   "ny": 14,
+   "cell_mm": 50,
+   "t_mm": 40,
+   "material": "6061-T6",
+   "mask": [
+    "####################################",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "........xxxxxxxxxxxxxxxxxxxx........",
+    "........xxxxxxxxxxxxxxxxxxxx........",
+    "........xxxxxxxxxxxxxxxxxxxx........",
+    "........xxxxxxxxxxxxxxxxxxxx........",
+    "##......xxxxxxxxxxxxxxxxxxxx......##"
+   ],
+   "supports": [
+    {
+     "x0": 0,
+     "y0": 14,
+     "x1": 2,
+     "y1": 14,
+     "dx": 0,
+     "dy": 1
+    },
+    {
+     "x0": 34,
+     "y0": 14,
+     "x1": 36,
+     "y1": 14,
+     "dx": 0,
+     "dy": 1
+    },
+    {
+     "x0": 0,
+     "y0": 14,
+     "x1": 0,
+     "y1": 14,
+     "dx": 1,
+     "dy": 1
+    }
+   ],
+   "loads": [
+    [
+     {
+      "x0": 0,
+      "y0": 0,
+      "x1": 36,
+      "y1": 0,
+      "Fx": 0,
+      "Fy": -200000
+     }
+    ]
+   ],
+   "limits": {
+    "sf": 2,
+    "defl_mm": 3.8
+   },
+   "load_N": 200000,
+   "full_grams": 109080,
+   "par": {
+    "rules": "feather-1",
+    "bot": 36720,
+    "best": 32670
+   }
+  },
+  {
+   "game": "feather",
+   "v": 1,
+   "kind": "open",
+   "gravity": false,
+   "id": "two-way-beam",
+   "title": "Two-way beam",
+   "about": "The load can sit on the left or on the right, and both must hold. The feet are bolted down, so they cannot lift.",
+   "nx": 32,
+   "ny": 12,
+   "cell_mm": 10,
+   "t_mm": 10,
+   "material": "6061-T6",
+   "mask": [
+    "........###..........###........",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "##............................##"
+   ],
+   "supports": [
+    {
+     "x0": 0,
+     "y0": 12,
+     "x1": 2,
+     "y1": 12,
+     "dx": 0,
+     "dy": 1
+    },
+    {
+     "x0": 30,
+     "y0": 12,
+     "x1": 32,
+     "y1": 12,
+     "dx": 0,
+     "dy": 1
+    },
+    {
+     "x0": 0,
+     "y0": 12,
+     "x1": 0,
+     "y1": 12,
+     "dx": 1,
+     "dy": 1
+    }
+   ],
+   "loads": [
+    [
+     {
+      "x0": 8,
+      "y0": 0,
+      "x1": 11,
+      "y1": 0,
+      "Fx": 0,
+      "Fy": -9000
+     }
+    ],
+    [
+     {
+      "x0": 21,
+      "y0": 0,
+      "x1": 24,
+      "y1": 0,
+      "Fx": 0,
+      "Fy": -9000
+     }
+    ]
+   ],
+   "limits": {
+    "sf": 2,
+    "defl_mm": 0.46
+   },
+   "load_N": 9000,
+   "full_grams": 1036.8,
+   "par": {
+    "rules": "feather-1",
+    "bot": 337.5,
+    "best": 291.6
+   }
+  },
+  {
+   "game": "feather",
+   "v": 1,
+   "kind": "open",
+   "gravity": false,
+   "id": "camera-arm",
+   "title": "Camera arm",
+   "about": "The camera pulls down when still and sideways when the stand is knocked.",
+   "nx": 30,
+   "ny": 16,
+   "cell_mm": 4,
+   "t_mm": 6,
+   "material": "PA12-SLS",
+   "mask": [
+    "..............................",
+    "..............................",
+    "..............................",
+    "..............................",
+    "#.............................",
+    "#.............................",
+    "#..........................###",
+    "#..........................###",
+    "#..........................###",
+    "#..........................###",
+    "#.............................",
+    "#.............................",
+    "..............................",
+    "..............................",
+    "..............................",
+    ".............................."
+   ],
+   "supports": [
+    {
+     "x0": 0,
+     "y0": 4,
+     "x1": 0,
+     "y1": 12,
+     "dx": 1,
+     "dy": 1
+    }
+   ],
+   "loads": [
+    [
+     {
+      "x0": 30,
+      "y0": 6,
+      "x1": 30,
+      "y1": 10,
+      "Fx": 0,
+      "Fy": -85
+     }
+    ],
+    [
+     {
+      "x0": 30,
+      "y0": 6,
+      "x1": 30,
+      "y1": 10,
+      "Fx": 85,
+      "Fy": 38.3
+     }
+    ]
+   ],
+   "limits": {
+    "sf": 2,
+    "defl_mm": 6.5
+   },
+   "load_N": 85,
+   "full_grams": 42.85,
+   "par": {
+    "rules": "feather-1",
+    "bot": 10.357,
+    "best": 7.678
+   }
+  },
+  {
+   "game": "feather",
+   "v": 1,
+   "kind": "open",
+   "gravity": false,
+   "id": "cable-window",
+   "title": "Cable window",
+   "about": "A cable tray runs through the arm. Work around the hole.",
+   "nx": 30,
+   "ny": 16,
+   "cell_mm": 5,
+   "t_mm": 6,
+   "material": "6061-T6",
+   "mask": [
+    "#.............................",
+    "#.............................",
+    "#.............................",
+    "..............................",
+    "..........xxxxxxxx............",
+    "..........xxxxxxxx............",
+    "..........xxxxxxxx............",
+    "..........xxxxxxxx..........##",
+    "..........xxxxxxxx..........##",
+    "..........xxxxxxxx..........##",
+    "..........xxxxxxxx............",
+    "..............................",
+    "..............................",
+    "#.............................",
+    "#.............................",
+    "#............................."
+   ],
+   "supports": [
+    {
+     "x0": 0,
+     "y0": 0,
+     "x1": 0,
+     "y1": 3,
+     "dx": 1,
+     "dy": 1
+    },
+    {
+     "x0": 0,
+     "y0": 13,
+     "x1": 0,
+     "y1": 16,
+     "dx": 1,
+     "dy": 1
+    }
+   ],
+   "loads": [
+    [
+     {
+      "x0": 30,
+      "y0": 7,
+      "x1": 30,
+      "y1": 10,
+      "Fx": 0,
+      "Fy": -1000
+     }
+    ]
+   ],
+   "limits": {
+    "sf": 2,
+    "defl_mm": 0.81
+   },
+   "load_N": 1000,
+   "full_grams": 171.72,
+   "par": {
+    "rules": "feather-1",
+    "bot": 38.475,
+    "best": 33.21
+   }
+  }
+ ]
+};
+/* FEATHER-END */
+{
+  const $ = id => document.getElementById(id), KEY = 'partforge.featherweight.v1';
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} };
+  // A private random id for this browser, sent only when a server is named in the address.
+  const server = (() => { try { const u = new URL(new URLSearchParams(location.search).get('server')); return /^https?:$/.test(u.protocol) ? u.origin : null; } catch { return null; } })();
+  const fresh = () => { const old = saved[FEATHER_RULES] || {}; return saved[FEATHER_RULES] = old; };
+  // Kept per question, not per name: a server may ask something else under the same id.
+  const asked = p => { let h = 5381; for(const c of JSON.stringify([p.nx, p.ny, p.cell_mm, p.t_mm, p.material, p.mask, p.supports, p.loads, p.limits, !!p.gravity])) h = (h * 33 ^ c.charCodeAt(0)) >>> 0; return `${p.id}:${h.toString(36)}`; };
+  const mineOf = p => fresh()[asked(p)];
+  let game = null, now = null, attempt = null, started = 0, sent = null;
+  const say = t => { $('note').textContent = t; };
+  function show(p){
+    if(game) game.destroy(); now = p; say('');
+    $('title').textContent = p.title; $('about').textContent = p.about + ` ${p.load_N >= 1000 ? p.load_N / 1000 + ' kN' : p.load_N + ' N'} on ${TOPO_MATERIALS[p.material].name}, ${p.t_mm} mm thick.`;
+    game = mountFeather($('board'), p, { onChange(r){
+      const m = mineOf(p);
+      if(r.best && r.ev.ok && (!m || r.best.grams < m.grams - 1e-6) && r.ev.grams <= r.best.grams){ fresh()[asked(p)] = { grams: r.best.grams, cells: encodeCells(r.best.cells) }; save(); list(); }
+      mine();
+    } });
+    mine(); list();
+  }
+  function mine(){
+    const m = mineOf(now), par = now.par; $('copy').disabled = $('load').disabled = !m; $('send').hidden = !server; $('send').disabled = !m || !attempt;
+    $('mine').textContent = !m ? 'Nothing yet.' : `${featherGrams(m.grams)}, ${(100 * m.grams / now.full_grams).toFixed(1)}% of the full plate.` + (!par ? '' : m.grams < par.best - 1e-3 ? ' Lighter than the best computer search.' : m.grams < par.bot - 1e-3 ? ` ${(100 * (1 - m.grams / par.bot)).toFixed(1)}% lighter than the bot.` : ' The bot is not beaten yet.');
+  }
+  function list(){
+    const typing = $('list').contains(document.activeElement);
+    $('list').replaceChildren(...FEATHER_PACK.puzzles.map(p => { const b = document.createElement('button'), s = document.createElement('small'), m = mineOf(p); b.textContent = p.title; s.textContent = !m || !p.par ? 'not started' : m.grams < p.par.best - 1e-3 ? 'new record' : m.grams < p.par.bot - 1e-3 ? 'bot beaten' : 'started'; b.append(s); b.setAttribute('aria-current', now && p.id === now.id); b.onclick = () => show(p); return b; }));
+    if(typing) $('list').querySelector('[aria-current=true]').focus();      // the buttons are new, so the focus has to be put back
+  }
+  $('load').onclick = () => { const m = mineOf(now); if(m) game.setCells(decodeCells(now, m.cells)); };
+  $('copy').onclick = async () => { const code = `FW1.${now.id}.${mineOf(now).cells}`; try { await navigator.clipboard.writeText(code); say('Copied.'); } catch { say(code); } };
+  async function ask(){
+    if(!saved.player){ saved.player = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); save(); }
+    attempt = sent = null; $('next').disabled = true;
+    try {      // the server's own copy of the puzzle, even when this page has one of that name: the two can differ
+      const r = await (await fetch(`${server}/v1/puzzle?player=${saved.player}`)).json(), p = checkPuzzle(r.puzzle);
+      if(![p.par.bot, p.par.best, p.full_grams, p.load_N].every(Number.isFinite)) throw new Error('scores missing');
+      attempt = r.attempt; started = Date.now(); $('list').style.display = 'none';
+      if(asked(p) !== asked(now) || p.par.bot !== now.par.bot || p.par.best !== now.par.best) show(p); else mine();      // the same question again: leave what is on the board
+      say('Puzzle from the server.');
+    } catch { $('list').style.display = ''; say('The puzzle server did not answer. You can still play, but not send.'); }
+    $('next').disabled = false;
+  }
+  $('next').onclick = ask;
+  $('send').onclick = async () => {
+    const m = mineOf(now), a = attempt; if(!m || !a) return; attempt = null; $('send').disabled = $('next').disabled = true; say('Checking');
+    const solution = sent || m.cells;      // a shape whose reply was lost has to be sent again as it was
+    const later = why => { attempt = a; $('send').disabled = false; say(why); };      // the server keeps the attempt, so it can be sent again
+    try {
+      const res = await fetch(`${server}/v1/submit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ attempt: a, player: saved.player, solution, ms: Date.now() - started }) }), r = await res.json();
+      if(!r.verdict && (res.status >= 500 || res.status === 429)) return later(`Not checked yet: ${r.error}. Send it again.`);
+      sent = null; if(!r.verdict) return say(`Refused: ${r.error}.`);
+      say(r.boost ? `Checked. This earns a ${r.boost.minutes} minute boost in a partner game. This page is not connected to one.` : r.verdict.beat_bot ? `Checked. It beats the bot, but earns no boost: ${r.not_paid || 'no reason given'}.` : r.verdict.valid ? 'Checked. The bot is not beaten yet.' : 'The server found: ' + r.verdict.reasons.join(', '));
+    } catch { sent = solution; later('The puzzle server did not answer. Send it again.'); }
+    finally { $('next').disabled = false; }
+  };
+  if(server) $('served').hidden = false;
+  show(FEATHER_PACK.puzzles[0]); if(server) ask();
+  window.__feather = { get game(){ return game; }, get puzzle(){ return now; }, show: id => show(FEATHER_PACK.puzzles.find(p => p.id === id)) };
+}
+</script>
+</body>
+</html>

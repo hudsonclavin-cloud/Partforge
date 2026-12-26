@@ -1,0 +1,80 @@
+{
+ "v": 1,
+ "game": "feather",
+ "rules": "feather-1",
+ "about": "The lightest shape known for each puzzle. sf and defl_mm are from the finer mesh (fem-r4). For all of them buckling, fasteners, layer adhesion and creep were not checked.",
+ "puzzles": {
+  "first-shelf": {
+   "key": "940e8eb6cf60",
+   "cells": "ffff8006001c007001c003000e00b800e000",
+   "grams": 4.65,
+   "sf": 2.307,
+   "defl_mm": 3.408,
+   "source": "computer search",
+   "date": "2026-12-26"
+  },
+  "shelf-bracket": {
+   "key": "0842383d0576",
+   "cells": "fffffff1fa10ce008462e021300e085800e21c000e8e0000e700000d800007c00003e00001f00001f00000f00000f800007c00003c00003e00000e0000030000000000000000000",
+   "grams": 18.414,
+   "sf": 3.253,
+   "defl_mm": 1.922,
+   "source": "computer search",
+   "date": "2026-12-26"
+  },
+  "wall-hook": {
+   "key": "387a4d4ea7b7",
+   "cells": "000000000008000020000080000200000c0000180000200000c001818004030010040040180100200400fff001100004c0081600207000ff8000000000000000000000000000000",
+   "grams": 4.018,
+   "sf": 2.632,
+   "defl_mm": 3.891,
+   "source": "computer search",
+   "date": "2026-12-26"
+  },
+  "l-bracket": {
+   "key": "24d70a7f46dd",
+   "cells": "ffc0004040004040004040004040004040004040004040004040004040004040006040003840001fc0000c7fff06420803c23800ffe0000000000000000000000000000000000000",
+   "grams": 34.425,
+   "sf": 2.233,
+   "defl_mm": 1.66,
+   "source": "computer search",
+   "date": "2026-12-26"
+  },
+  "footbridge": {
+   "key": "a3ecdd223f38",
+   "cells": "fffffffff08300181008e000e100980003100f00001d00c00000701800000181000000083fffffffc200000004200000004200000004200000004e00000007",
+   "grams": 32670,
+   "sf": 3.142,
+   "defl_mm": 3.926,
+   "source": "computer search",
+   "date": "2026-12-26"
+  },
+  "two-way-beam": {
+   "key": "5e0c127cd893",
+   "cells": "00ffff0000c0090001c0198003403080024060c00640c0400c4180601843003010460010304c00183c480008e7ffffff",
+   "grams": 291.6,
+   "sf": 2.66,
+   "defl_mm": 0.5189,
+   "source": "computer search",
+   "date": "2026-12-26"
+  },
+  "camera-arm": {
+   "key": "b99ad845e080",
+   "cells": "000000000000000000000000000000fc0000021e0000080fffffe0040017801001fe00403c780187802002f000fffe00000000000000000000000000",
+   "grams": 7.678,
+   "sf": 2.246,
+   "defl_mm": 6.941,
+   "source": "computer search",
+   "date": "2026-12-26"
+  },
+  "cable-window": {
+   "key": "760d48f0bce3",
+   "cells": "fc0000021f00000807c0000001f80000003c0000001f000000070000000f000000fc00003e300003800000f800001e000203c0000c7800003f000000",
+   "grams": 33.21,
+   "sf": 2.696,
+   "defl_mm": 0.863,
+   "source": "computer search",
+   "date": "2026-12-26"
+  }
+ }
+}
