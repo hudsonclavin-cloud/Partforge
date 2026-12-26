@@ -36,6 +36,8 @@ one `Gen N:` line per iteration) is the history; this is the state.
 | The Engine Design Study page stays in scope, at the source. The scope notice is there, first and not hidden, and the page loads and offers nothing. Every number in its prose is on an allowlist, and there is no unit, engine quantity, propellant or build step. Every ledger row declares its origin, an AI's row is never evidence, and none claims validation. Every arrow is followed whatever draws it, and none from the model reaches the ledger. The propulsion boxes say PartForge has nothing like them. The chart is labelled synthetic wherever its numbers appear, the page says it is not a plan, and both links from the app open a new tab | `tests/engine-study.test.mjs` (9 checks); 40 planted violations, each caught | `node tests/run.mjs` (node:test section) |
 | And as rendered, at 320–1280 px. The scope notice is on the first screen, and the reachable text passes the same checks. The drawn arrows keep the model out of the ledger. Touch targets are 44 px, page-section jumps clear the sticky header, and a tap shows the chart's readout. The header link fits from 1000 px, and Help opens a new tab | real Chromium; a number a script inserts, a hiding rule that names no element and an unclassed dashed line each pass the source check and fail this one | `cd tests/harness && node engine-study.mjs` |
 | The Load map's solver is right where a closed form exists (bar exact, cantilever within 1 % of Timoshenko), never gets stiffer by losing material under a fixed load, and its optimized shapes beat a thinned plate per kilogram; under self-weight a long bridge gets stiffer and less stressed with material removed | `tests/load-map.test.mjs` (9 checks) on the TOPO block extracted unedited | `node tests/run.mjs` (node:test section) |
+| Featherweight's boost server pays only for a shape it has solved itself, once per token, player and puzzle, also after a restart, a full disk or a lost reply. No order of Trim, Stop and Undo beats the bot, and published shapes are not paid | `tests/featherweight.test.mjs` (50 checks, with the server running) | `node tests/run.mjs` |
+| The Featherweight page plays at 320 and 1280 px, by keyboard, with a puzzle server and with that server down | `tests/harness/featherweight.mjs`, real Chromium | `node tests/run.mjs` |
 | The doctrine a model reads cannot contradict the load checker: every example passes, every sizing rule followed literally passes, every missing input is named at once | `headless/test/doctrine.test.mjs` (8 checks); both are generated from `LOAD_CHECKS` | `node tests/run.mjs` |
 
 ## The three Gens this stopping point closes
@@ -511,6 +513,11 @@ one `Gen N:` line per iteration) is the history; this is the state.
     44 px targets, no sideways scroll, the app's links) and runs in `tests/run.mjs` after the
     study page. `node tests/run.mjs`: 775 flight-module assertions, 34 `node:test` checks, 61
     headless checks, both rendered pages — all green.
+  - **Featherweight (`featherweight.html`, `crowd/`).** A puzzle on the Load map's solver: eight flat parts, as light as
+    they can be while they hold, and a server that pays a timed boost in a partner game for a good answer. What is
+    known, what is not, the cheater table and the argument against it are in `crowd/README.md`. Open: no person has
+    played it; the pilot rule needs 20 open puzzles and there are 7; the page cannot hand a boost to a game yet; no
+    shape has been printed or loaded.
 
 ## Open, with numbers
 
